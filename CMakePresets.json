@@ -2,12 +2,18 @@
   "version": 6,
   "configurePresets": [
     {
-      "name": "msvc",
-      "displayName": "MSVC x64 (vcpkg)",
+      "name": "base",
+      "hidden": true,
       "generator": "Visual Studio 18 2026",
       "architecture": "x64",
-      "binaryDir": "${sourceDir}/build/msvc",
+      "binaryDir": "${sourceDir}/build/${presetName}",
       "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake"
+    },
+    {
+      "name": "msvc",
+      "displayName": "MSVC x64 (vcpkg from VCPKG_ROOT)",
+      "inherits": "base",
+      "condition": { "type": "notEquals", "lhs": "$env{VCPKG_ROOT}", "rhs": "" }
     }
   ],
   "buildPresets": [

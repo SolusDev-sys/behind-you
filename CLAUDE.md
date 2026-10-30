@@ -26,7 +26,7 @@ i5-9300H, Intel UHD 630, no discrete GPU. Integrated laptop webcam. Inference ru
 ```sh
 cmake --preset local                  # configure (CMakeUserPresets.json sets VCPKG_ROOT on this machine)
 cmake --build --preset local-release  # build
-build\msvc\Release\behind-you.exe     # run
+build\local\Release\behind-you.exe    # run
 ctest --preset local-release          # tests (once they exist)
 ```
 

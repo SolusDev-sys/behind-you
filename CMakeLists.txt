@@ -1,4 +1,13 @@
 cmake_minimum_required(VERSION 3.25)
+
+# The toolchain is loaded inside project(), so check it first for a readable error.
+if(DEFINED CMAKE_TOOLCHAIN_FILE AND NOT EXISTS "${CMAKE_TOOLCHAIN_FILE}")
+    message(FATAL_ERROR
+        "vcpkg toolchain not found: '${CMAKE_TOOLCHAIN_FILE}'\n"
+        "Set the VCPKG_ROOT environment variable, or use the 'local' preset from "
+        "CMakeUserPresets.json.")
+endif()
+
 project(behind-you LANGUAGES CXX)
 
 # Must be set before any target is created, or it is not applied.
