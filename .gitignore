@@ -1,0 +1,15 @@
+# Build output
+build/
+out/
+.vs/
+vcpkg_installed/
+
+# Machine-specific CMake presets
+CMakeUserPresets.json
+
+# Model weights: exported locally, never committed (see models/README.md)
+models/*.onnx
+models/*.pt
+
+# Recordings of real people stay out of the public repo
+tests/data/clips/
