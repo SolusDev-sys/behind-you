@@ -2,7 +2,8 @@
 
 Watches your laptop webcam and shows a small popup in the corner of the screen when someone appears behind you.
 
-Status: early development (project foundation only).
+Status: early development. The app currently opens a window with a live webcam preview; person
+detection and the popup are not implemented yet.
 
 ## Build (Windows)
 
@@ -18,7 +19,12 @@ Requirements: Visual Studio 2026 with the C++ workload (includes vcpkg), CMake â
    ```sh
    cmake --build --preset release
    ```
-4. Export the model: see [models/README.md](models/README.md).
+4. Run the tests:
+   ```sh
+   ctest --preset release
+   ```
+5. Run the app: `build\msvc\Release\behind-you.exe`. Diagnostics (camera errors, versions) go to the console.
+6. Export the model: see [models/README.md](models/README.md).
 
 ## License
 

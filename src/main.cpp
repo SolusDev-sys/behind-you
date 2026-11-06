@@ -1,54 +1,145 @@
-// Milestone 0 smoke test: proves OpenCV, the webcam and Dear ImGui are wired up.
-// Replaced by the real app in later milestones.
+// Milestone 1: live webcam preview in a Dear ImGui window.
 
+#include <cstdint>
 #include <cstdio>
 
 #include <imgui.h>
 #include <opencv2/core.hpp>
 #include <opencv2/dnn.hpp>
-#include <opencv2/videoio.hpp>
+
+#include "app_window.hpp"
+#include "camera_capture.hpp"
+#include "frame_texture.hpp"
+#include "image_layout.hpp"
+
+namespace behind_you {
 
 namespace {
 
-bool checkCamera() {
-    cv::VideoCapture cap(0, cv::CAP_MSMF);
-    if (!cap.isOpened()) {
-        std::fprintf(stderr, "camera: failed to open device 0 (MSMF)\n");
-        return false;
+constexpr int kCameraIndex = 0;
+constexpr int kWindowWidth = 1000;
+constexpr int kWindowHeight = 720;
+
+const char* backendName(cv::dnn::Backend backend) {
+    switch (backend) {
+    case cv::dnn::DNN_BACKEND_DEFAULT:
+        return "DEFAULT";
+    case cv::dnn::DNN_BACKEND_INFERENCE_ENGINE:
+        return "OPENVINO";
+    case cv::dnn::DNN_BACKEND_OPENCV:
+        return "OPENCV";
+    case cv::dnn::DNN_BACKEND_VKCOM:
+        return "VULKAN";
+    case cv::dnn::DNN_BACKEND_CUDA:
+        return "CUDA";
+    default:
+        return nullptr;
+    }
+}
+
+const char* targetName(cv::dnn::Target target) {
+    switch (target) {
+    case cv::dnn::DNN_TARGET_CPU:
+        return "CPU";
+    case cv::dnn::DNN_TARGET_OPENCL:
+        return "OPENCL";
+    case cv::dnn::DNN_TARGET_OPENCL_FP16:
+        return "OPENCL_FP16";
+    case cv::dnn::DNN_TARGET_VULKAN:
+        return "VULKAN";
+    case cv::dnn::DNN_TARGET_CUDA:
+        return "CUDA";
+    case cv::dnn::DNN_TARGET_CUDA_FP16:
+        return "CUDA_FP16";
+    case cv::dnn::DNN_TARGET_NPU:
+        return "NPU";
+    case cv::dnn::DNN_TARGET_CPU_FP16:
+        return "CPU_FP16";
+    default:
+        return nullptr;
+    }
+}
+
+// Which backend/target pairs exist decides where inference can run on this machine.
+void printDiagnostics() {
+    std::printf("opencv: %s\n", cv::getVersionString().c_str());
+    std::printf("imgui: %s\n", IMGUI_VERSION);
+
+    std::printf("dnn backends:");
+    for (const auto& [backend, target] : cv::dnn::getAvailableBackends()) {
+        const char* b = backendName(backend);
+        const char* t = targetName(target);
+        if (b != nullptr && t != nullptr) {
+            std::printf(" %s/%s", b, t);
+        } else {
+            std::printf(" %d/%d", static_cast<int>(backend), static_cast<int>(target));
+        }
+    }
+    std::printf("\n");
+}
+
+void drawCameraWindow(const CameraCapture& camera, const FrameTexture& texture) {
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(viewport->WorkPos, ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(viewport->WorkSize, ImGuiCond_FirstUseEver);
+
+    if (ImGui::Begin("Camera")) {
+        const CameraState state = camera.state();
+        if (texture.valid()) {
+            ImGui::Text("Camera %s  |  %dx%d  |  %.1f FPS", toString(state), texture.width(),
+                        texture.height(), camera.captureFps());
+        } else {
+            ImGui::Text("Camera %s", toString(state));
+        }
+        if (state == CameraState::Failed) {
+            ImGui::TextDisabled("See the console for the reason.");
+        }
+
+        const ImVec2 avail = ImGui::GetContentRegionAvail();
+        const ImageSize size =
+            fitPreservingAspect(static_cast<float>(texture.width()),
+                                static_cast<float>(texture.height()), avail.x, avail.y);
+        if (texture.valid() && size.width > 0.0f) {
+            const ImVec2 cursor = ImGui::GetCursorPos();
+            ImGui::SetCursorPos(ImVec2(cursor.x + (avail.x - size.width) * 0.5f,
+                                       cursor.y + (avail.y - size.height) * 0.5f));
+            ImGui::Image(texture.imTextureId(), ImVec2(size.width, size.height));
+        }
+    }
+    ImGui::End();
+}
+
+int run() {
+    printDiagnostics();
+
+    const auto window = AppWindow::create(L"behind-you", kWindowWidth, kWindowHeight);
+    if (!window) {
+        return 1;
     }
 
-    // The first few frames can be empty while the sensor starts up.
+    // Declared after the window so they are released while the D3D device still exists.
+    CameraCapture camera(kCameraIndex);
+    FrameTexture texture;
     cv::Mat frame;
-    for (int attempt = 0; attempt < 30 && frame.empty(); ++attempt) {
-        cap.read(frame);
-    }
-    if (frame.empty()) {
-        std::fprintf(stderr, "camera: opened but returned no frames\n");
-        return false;
-    }
+    std::uint64_t frameSequence = 0;
 
-    std::printf("camera: %dx%d, reported %.1f FPS\n", frame.cols, frame.rows,
-                cap.get(cv::CAP_PROP_FPS));
-    return true;
+    while (window->pumpMessages()) {
+        if (!window->beginFrame()) {
+            continue;
+        }
+        if (camera.copyLatest(frame, frameSequence)) {
+            texture.update(window->device(), window->context(), frame);
+        }
+        drawCameraWindow(camera, texture);
+        window->endFrame();
+    }
+    return 0;
 }
 
 }  // namespace
 
+}  // namespace behind_you
+
 int main() {
-    std::printf("opencv: %s\n", cv::getVersionString().c_str());
-
-    std::printf("dnn backends (backend/target ids):");
-    for (const auto& [backend, target] : cv::dnn::getAvailableBackends()) {
-        std::printf(" %d/%d", static_cast<int>(backend), static_cast<int>(target));
-    }
-    std::printf("\n");
-
-    const bool cameraOk = checkCamera();
-
-    IMGUI_CHECKVERSION();
-    ImGui::CreateContext();
-    std::printf("imgui: %s\n", ImGui::GetVersion());
-    ImGui::DestroyContext();
-
-    return cameraOk ? 0 : 1;
+    return behind_you::run();
 }

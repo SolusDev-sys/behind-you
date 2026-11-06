@@ -13,5 +13,11 @@
       "name": "imgui",
       "features": ["win32-binding", "dx11-binding"]
     }
-  ]
+  ],
+  "features": {
+    "tests": {
+      "description": "Catch2 test suite",
+      "dependencies": ["catch2"]
+    }
+  }
 }
