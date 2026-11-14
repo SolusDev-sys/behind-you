@@ -13,3 +13,5 @@ models/*.pt
 
 # Recordings of real people stay out of the public repo
 tests/data/clips/
+
+review-notes

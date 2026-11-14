@@ -51,6 +51,15 @@ ctest --preset release               # tests
 - No heap allocation per frame in the capture or detection loop. Reuse `cv::Mat` buffers.
 - No blocking calls (file I/O, sleeps, waiting on the UI) on the detection thread.
 
+### Output and formatting
+- Console output is C++-style: `std::cout << std::format(...)` for stdout, `std::cerr << ...` for diagnostics. No `printf`/`fprintf`/`puts`.
+- Formatting into a fixed buffer uses `std::format_to_n`, not `snprintf`; copying a string into one uses `copyTruncated` (`src/fixed_text.hpp`).
+- Functions that print take `std::ostream&`, not `FILE*`, so tests can pass a `std::ostringstream`.
+- Exceptions, where C++-style would break the code's logic:
+  - Real-time paths (capture/detection loops, per-frame UI code): `std::format` allocates a `std::string`, so use `std::format_to_n` into a stack or preallocated buffer. One-off messages on error or state-change paths may use `std::format`.
+  - Third-party printf-style APIs (`ImGui::Text`, `ImGui::TextColored`, ...) keep their format strings.
+- Flush with `std::cout.flush()` / `std::endl` where output must not wait for exit (stdout is fully buffered when redirected).
+
 ### Comments and tests
 - Comments explain *why*, not *what*.
 - Each module gets Catch2 tests in `tests/`. Bug fixes come with a test that reproduces the bug.

@@ -34,11 +34,21 @@ endfunction()
 
 # Everything except main() lives here so the tests link the same code the app runs.
 add_library(behind-you-core STATIC
+    src/app_options.cpp
     src/app_window.cpp
     src/camera_capture.cpp
     src/camera_recovery.cpp
+    src/detection_view.cpp
+    src/detection_worker.cpp
+    src/diagnostics.cpp
+    src/failure_log.cpp
     src/frame_texture.cpp
     src/image_layout.cpp
+    src/inference_pacer.cpp
+    src/rate_meter.cpp
+    src/person_detector.cpp
+    src/presence_tracker.cpp
+    src/yolo_postprocess.cpp
 )
 target_include_directories(behind-you-core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_definitions(behind-you-core PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)

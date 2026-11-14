@@ -1,13 +1,17 @@
 #include "camera_capture.hpp"
 
 #include <chrono>
-#include <condition_variable>
-#include <cstdio>
-#include <mutex>
+#include <cstddef>
+#include <cstdlib>
+#include <format>
+#include <iostream>
+#include <vector>
 
 #include <opencv2/videoio.hpp>
 
 #include "camera_recovery.hpp"
+#include "rate_meter.hpp"
+#include "stoppable_sleep.hpp"
 
 namespace behind_you {
 
@@ -16,31 +20,20 @@ namespace {
 // Pause after a failed read so a device that fails instantly doesn't spin a core.
 constexpr auto kFailedReadPause = std::chrono::milliseconds(10);
 
-// Weight of the newest sample in the FPS moving average; low enough to keep the readout steady.
-constexpr float kFpsSmoothing = 0.1f;
-
-// A sleep that returns as soon as stop is requested, so shutdown never waits out a backoff.
-// Constructed once per thread: condition_variable_any allocates.
-class StoppableSleep {
-public:
-    // Returns false if stop was requested.
-    bool sleepFor(std::stop_token stop, std::chrono::milliseconds duration) {
-        std::unique_lock lock(mutex_);
-        cv_.wait_for(lock, stop, duration, [] { return false; });
-        return !stop.stop_requested();
-    }
-
-private:
-    std::mutex mutex_;
-    std::condition_variable_any cv_;
-};
+constexpr int kRequestedWidth = 1280;
+constexpr int kRequestedHeight = 720;
 
 // The single place the device is opened, so a reopen gets exactly the same configuration.
 bool openDevice(cv::VideoCapture& cap, int deviceIndex, bool logFailure) {
-    if (!cap.open(deviceIndex, cv::CAP_MSMF)) {
+    // Without a request MSMF opens at 640x480, a narrower view than 720p on the target laptop's
+    // camera. A camera that can't do 720p keeps the mode MSMF picks; the per-open log line
+    // shows it. Passed at open so the stream is configured once.
+    const std::vector<int> params = {cv::CAP_PROP_FRAME_WIDTH, kRequestedWidth,
+                                     cv::CAP_PROP_FRAME_HEIGHT, kRequestedHeight};
+    if (!cap.open(deviceIndex, cv::CAP_MSMF, params)) {
         if (logFailure) {
-            std::fprintf(stderr, "camera: failed to open device %d (MSMF); retrying\n",
-                         deviceIndex);
+            std::cerr << std::format("camera: failed to open device {} (MSMF); retrying\n",
+                                     deviceIndex);
         }
         return false;
     }
@@ -63,17 +56,21 @@ const char* toString(CameraState state) {
     return "unknown";
 }
 
-CameraCapture::CameraCapture(int deviceIndex)
-    : thread_([this, deviceIndex](std::stop_token stop) { run(stop, deviceIndex); }) {}
-
-bool CameraCapture::copyLatest(cv::Mat& out, std::uint64_t& lastSequence) const {
-    std::scoped_lock lock(mutex_);
-    if (sequence_ == lastSequence || latest_.empty()) {
-        return false;
+// Media Foundation hardware transforms (camera decode/convert, unrelated to DNN inference) are
+// on in OpenCV by default. On the target laptop (UHD 630) they made the first 720p frame take
+// ~6 s instead of ~2 s, with the same detection FPS and CPU (3 runs each). So they are off
+// unless the user sets OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS=1, e.g. on a machine where they
+// help. OpenCV reads the variable at the first open, so this must run before it.
+void preferSoftwareVideoTransforms() {
+    constexpr const char* kName = "OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS";
+    std::size_t size = 0;
+    if (getenv_s(&size, nullptr, 0, kName) == 0 && size == 0) {
+        _putenv_s(kName, "0");
     }
-    latest_.copyTo(out);
-    lastSequence = sequence_;
-    return true;
+}
+
+CameraCapture::CameraCapture(int deviceIndex) {
+    thread_ = std::jthread([this, deviceIndex](std::stop_token stop) { run(stop, deviceIndex); });
 }
 
 void CameraCapture::run(std::stop_token stop, int deviceIndex) {
@@ -88,16 +85,17 @@ void CameraCapture::run(std::stop_token stop, int deviceIndex) {
         if (!needsReopen) {
             recovery.deviceOpened(Clock::now());
         }
+        RateMeter rate;
         bool everDelivered = false;
-        bool haveFrameTime = false;
-        Clock::time_point lastFrameTime{};
+        bool deliveredSinceOpen = false;
 
         while (!stop.stop_requested()) {
             if (needsReopen) {
                 state_.store(CameraState::Retrying);
                 // The gap would otherwise be averaged into the readout as a near-zero sample.
+                rate.reset();
                 captureFps_.store(0.0f);
-                haveFrameTime = false;
+                deliveredSinceOpen = false;
 
                 cap.release();
                 // Reopen failures are not logged: a missing camera would print a line every
@@ -113,32 +111,20 @@ void CameraCapture::run(std::stop_token stop, int deviceIndex) {
 
             if (cap.read(back_) && !back_.empty()) {
                 const auto now = Clock::now();
-                const float seconds = std::chrono::duration<float>(now - lastFrameTime).count();
-                if (haveFrameTime && seconds > 0.0f) {
-                    const float previous = captureFps_.load();
-                    const float sample = 1.0f / seconds;
-                    captureFps_.store(previous == 0.0f
-                                          ? sample
-                                          : previous + kFpsSmoothing * (sample - previous));
-                }
-                if (!haveFrameTime) {
+                rate.tick(now);
+                captureFps_.store(rate.perSecond());
+                if (!deliveredSinceOpen) {
                     // Once per (re)open: the mode MSMF picked is otherwise invisible.
-                    std::fprintf(stderr, "camera: device %d %s %dx%d\n", deviceIndex,
-                                 everDelivered ? "reconnected at" : "running at", back_.cols,
-                                 back_.rows);
+                    std::cerr << std::format("camera: device {} {} {}x{}\n", deviceIndex,
+                                             everDelivered ? "reconnected at" : "running at",
+                                             back_.cols, back_.rows);
                     everDelivered = true;
+                    deliveredSinceOpen = true;
                 }
-                lastFrameTime = now;
-                haveFrameTime = true;
                 recovery.frameReceived(now);
 
-                {
-                    std::scoped_lock lock(mutex_);
-                    // Swap instead of copy: both buffers keep the frame size, so read() reuses
-                    // them.
-                    cv::swap(back_, latest_);
-                    ++sequence_;
-                }
+                // Swap, not copy: both buffers keep the frame size, so read() reuses them.
+                slot_.publish(back_);
                 state_.store(CameraState::Running);
                 continue;
             }
@@ -147,12 +133,13 @@ void CameraCapture::run(std::stop_token stop, int deviceIndex) {
                 sleep.sleepFor(stop, kFailedReadPause);
                 continue;
             }
-            std::fprintf(stderr, "camera: device %d %s; retrying\n", deviceIndex,
-                         haveFrameTime ? "stopped delivering frames" : "delivered no frames");
+            std::cerr << std::format(
+                "camera: device {} {}; retrying\n", deviceIndex,
+                deliveredSinceOpen ? "stopped delivering frames" : "delivered no frames");
             needsReopen = true;
         }
     } catch (const cv::Exception& e) {
-        std::fprintf(stderr, "camera: OpenCV error: %s\n", e.what());
+        std::cerr << std::format("camera: OpenCV error: {}\n", e.what());
         state_.store(CameraState::Failed);
     }
 }

@@ -1,0 +1,51 @@
+#pragma once
+
+#include <chrono>
+#include <cstdint>
+#include <ostream>
+
+#include "camera_capture.hpp"
+#include "detection_worker.hpp"
+
+namespace behind_you {
+
+// How long the on-screen ALERT stays up after the tracker fires.
+inline constexpr std::chrono::seconds kAlertDisplay{3};
+
+// The UI thread's side of detection: the newest result to draw and until when the alert shows.
+// Everything here is only touched by the UI thread.
+struct DetectionView {
+    DetectionWorker* worker = nullptr;  // null when no model could be loaded
+    DetectionResult result;
+    std::uint64_t sequence = 0;
+    AlertEvent alert;
+    std::uint64_t alertCount = 0;
+    std::chrono::steady_clock::time_point alertUntil{};
+};
+
+// Takes over what the worker produced since the last call, and writes the console lines about
+// it to `log`: inference failures and each alert. The alert decision itself runs on the
+// detection thread; this only shows and logs it. Does nothing without a worker.
+void pollDetection(DetectionView& view, std::chrono::steady_clock::time_point now,
+                   std::ostream& log);
+
+// What the UI may say about detection. Only Running means the last result describes what the
+// camera shows now; in every other state its people count, boxes and rate are stale.
+enum class DetectionStatus {
+    Off,      // no model was loaded
+    Stopped,  // ended for good after an OpenCV error
+    Paused,   // the camera is not delivering frames
+    Failing,  // the newest frame could not be processed
+    Running,
+};
+
+DetectionStatus detectionStatus(const DetectionWorker* worker, CameraState camera);
+
+// The console lines for one alert: how long it took, then each person's score and box, which
+// make a false alert diagnosable without saving any image.
+void logAlert(std::ostream& out, const AlertEvent& alert);
+
+// The line printed at exit. Nothing if detection never produced two results in a row.
+void printDetectionSummary(std::ostream& out, const DetectionStats& stats);
+
+}  // namespace behind_you

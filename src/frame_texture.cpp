@@ -1,7 +1,8 @@
 #include "frame_texture.hpp"
 
 #include <cstdint>
-#include <cstdio>
+#include <format>
+#include <iostream>
 
 #include <opencv2/imgproc.hpp>
 
@@ -19,7 +20,7 @@ bool convertBgrToBgra(const cv::Mat& bgr, void* dst, std::size_t rowPitch) {
         cv::cvtColor(bgr, bgra, cv::COLOR_BGR2BGRA);
         return bgra.data == dst;
     } catch (const cv::Exception& e) {
-        std::fprintf(stderr, "frame texture: conversion failed: %s\n", e.what());
+        std::cerr << std::format("frame texture: conversion failed: {}\n", e.what());
         return false;
     }
 }
@@ -38,7 +39,7 @@ bool FrameTexture::update(ID3D11Device* device, ID3D11DeviceContext* context,
 
     D3D11_MAPPED_SUBRESOURCE mapped{};
     if (FAILED(context->Map(texture_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
-        std::fprintf(stderr, "frame texture: Map failed\n");
+        std::cerr << "frame texture: Map failed\n";
         return false;
     }
     const bool converted = convertBgrToBgra(bgr, mapped.pData, mapped.RowPitch);
@@ -70,11 +71,11 @@ bool FrameTexture::recreate(ID3D11Device* device, int width, int height) {
     desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
 
     if (FAILED(device->CreateTexture2D(&desc, nullptr, &texture_))) {
-        std::fprintf(stderr, "frame texture: CreateTexture2D %dx%d failed\n", width, height);
+        std::cerr << std::format("frame texture: CreateTexture2D {}x{} failed\n", width, height);
         return false;
     }
     if (FAILED(device->CreateShaderResourceView(texture_.Get(), nullptr, &srv_))) {
-        std::fprintf(stderr, "frame texture: CreateShaderResourceView failed\n");
+        std::cerr << "frame texture: CreateShaderResourceView failed\n";
         texture_.Reset();
         return false;
     }

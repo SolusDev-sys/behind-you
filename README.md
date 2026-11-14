@@ -2,8 +2,8 @@
 
 Watches your laptop webcam and shows a small popup in the corner of the screen when someone appears behind you.
 
-Status: early development. The app currently opens a window with a live webcam preview; person
-detection and the popup are not implemented yet.
+Status: early development. The app shows a live webcam preview with detected people boxed, and
+an on-screen ALERT when a second person stays in view; the corner popup is not implemented yet.
 
 ## Build (Windows)
 
@@ -23,8 +23,15 @@ Requirements: Visual Studio 2026 with the C++ workload (includes vcpkg), CMake â
    ```sh
    ctest --preset release
    ```
-5. Run the app: `build\msvc\Release\behind-you.exe`. Diagnostics (camera errors, versions) go to the console.
-6. Export the model: see [models/README.md](models/README.md).
+5. Export the model: see [models/README.md](models/README.md).
+6. Run the app from the repository root: `build\msvc\Release\behind-you.exe`
+   (or `--model <path>` for another export). Without a model the preview still runs, with
+   detection off. Diagnostics (camera errors, versions, alerts) go to the console.
+
+   The camera opens at 1280Ã—720. Media Foundation hardware transforms are off by default: on the
+   target laptop (Intel UHD 630) they slowed camera startup from ~2.0 s to ~6.0 s to the first
+   frame, with the same detection FPS and CPU (3 runs each). To turn them on, e.g. on a machine
+   where they help, set `OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS=1`.
 
 ## License
 

@@ -1,84 +1,99 @@
-// Milestone 1: live webcam preview in a Dear ImGui window.
+// Milestone 2: live webcam preview with person detection and the alert decision.
 
+#include <array>
+#include <chrono>
 #include <cstdint>
-#include <cstdio>
+#include <filesystem>
+#include <format>
+#include <iostream>
+#include <memory>
+#include <optional>
 
 #include <imgui.h>
 #include <opencv2/core.hpp>
-#include <opencv2/dnn.hpp>
 
+#include "app_options.hpp"
 #include "app_window.hpp"
 #include "camera_capture.hpp"
+#include "detection_view.hpp"
+#include "detection_worker.hpp"
+#include "diagnostics.hpp"
 #include "frame_texture.hpp"
 #include "image_layout.hpp"
+#include "path_text.hpp"
+#include "person_detector.hpp"
 
 namespace behind_you {
 
 namespace {
 
+using Clock = std::chrono::steady_clock;
+
 constexpr int kCameraIndex = 0;
 constexpr int kWindowWidth = 1000;
 constexpr int kWindowHeight = 720;
 
-const char* backendName(cv::dnn::Backend backend) {
-    switch (backend) {
-    case cv::dnn::DNN_BACKEND_DEFAULT:
-        return "DEFAULT";
-    case cv::dnn::DNN_BACKEND_INFERENCE_ENGINE:
-        return "OPENVINO";
-    case cv::dnn::DNN_BACKEND_OPENCV:
-        return "OPENCV";
-    case cv::dnn::DNN_BACKEND_VKCOM:
-        return "VULKAN";
-    case cv::dnn::DNN_BACKEND_CUDA:
-        return "CUDA";
-    default:
-        return nullptr;
+// 416x256: the fastest export, measured 28.8 ms per frame with OpenCV's 8 threads vs 59 ms for
+// 640x384 and 107 ms for 640x640; with the app's 1 thread (kOpenCvThreads) it is ~50 ms, only
+// just enough for the 20 results/s detection is paced to (kDetectionInterval). A 16:9 input
+// wastes almost nothing on padding for the 1280x720 camera.
+constexpr const char* kDefaultModel = "models/yolov8n_256x416.onnx";
+
+constexpr int kOpenCvThreads = 1;
+
+const ImU32 kBoxColor = IM_COL32(80, 220, 100, 255);
+const ImVec4 kAlertColor(1.0f, 0.3f, 0.3f, 1.0f);
+
+void drawDetectionBoxes(const DetectionView& view, ImVec2 imageMin, ImageSize imageSize) {
+    if (view.result.frameSize.empty()) {
+        return;
+    }
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const ImageSize frame{static_cast<float>(view.result.frameSize.width),
+                          static_cast<float>(view.result.frameSize.height)};
+    const float thickness = 2.0f * ImGui::GetStyle().FontScaleDpi;
+    for (const Detection& person : view.result.people) {
+        const ImageRect rectangle = mapToDisplay(
+            {person.box.x, person.box.y, person.box.width, person.box.height}, frame,
+            imageMin.x, imageMin.y, imageSize);
+        draw->AddRect(ImVec2(rectangle.x, rectangle.y),
+                      ImVec2(rectangle.x + rectangle.width, rectangle.y + rectangle.height),
+                      kBoxColor, 0.0f, 0, thickness);
+        // A stack buffer, not std::format: no heap allocation per box per frame.
+        char label[16];
+        const auto formatted =
+            std::format_to_n(label, sizeof(label), "{:.2f}", person.score);
+        draw->AddText(ImVec2(rectangle.x + thickness, rectangle.y + thickness), kBoxColor, label,
+                      formatted.out);
     }
 }
 
-const char* targetName(cv::dnn::Target target) {
-    switch (target) {
-    case cv::dnn::DNN_TARGET_CPU:
-        return "CPU";
-    case cv::dnn::DNN_TARGET_OPENCL:
-        return "OPENCL";
-    case cv::dnn::DNN_TARGET_OPENCL_FP16:
-        return "OPENCL_FP16";
-    case cv::dnn::DNN_TARGET_VULKAN:
-        return "VULKAN";
-    case cv::dnn::DNN_TARGET_CUDA:
-        return "CUDA";
-    case cv::dnn::DNN_TARGET_CUDA_FP16:
-        return "CUDA_FP16";
-    case cv::dnn::DNN_TARGET_NPU:
-        return "NPU";
-    case cv::dnn::DNN_TARGET_CPU_FP16:
-        return "CPU_FP16";
-    default:
-        return nullptr;
+void drawDetectionStatus(const DetectionView& detection, DetectionStatus status,
+                         CameraState camera) {
+    switch (status) {
+    case DetectionStatus::Off:
+        ImGui::TextDisabled("Detection off: model not loaded (see the console).");
+        break;
+    case DetectionStatus::Stopped:
+        ImGui::TextColored(kAlertColor, "Detection stopped after an error (see the console).");
+        break;
+    case DetectionStatus::Paused:
+        ImGui::TextDisabled("Detection paused: camera %s", toString(camera));
+        break;
+    case DetectionStatus::Failing:
+        ImGui::TextColored(kAlertColor, "Detection failing (see the console).");
+        break;
+    case DetectionStatus::Running:
+        ImGui::Text("Detection: %d people  |  %.1f ms  |  %.1f FPS",
+                    static_cast<int>(detection.result.people.size()),
+                    static_cast<double>(detection.result.inferenceMs),
+                    static_cast<double>(detection.worker->detectionFps()));
+        break;
     }
 }
 
-// Which backend/target pairs exist decides where inference can run on this machine.
-void printDiagnostics() {
-    std::printf("opencv: %s\n", cv::getVersionString().c_str());
-    std::printf("imgui: %s\n", IMGUI_VERSION);
-
-    std::printf("dnn backends:");
-    for (const auto& [backend, target] : cv::dnn::getAvailableBackends()) {
-        const char* b = backendName(backend);
-        const char* t = targetName(target);
-        if (b != nullptr && t != nullptr) {
-            std::printf(" %s/%s", b, t);
-        } else {
-            std::printf(" %d/%d", static_cast<int>(backend), static_cast<int>(target));
-        }
-    }
-    std::printf("\n");
-}
-
-void drawCameraWindow(const CameraCapture& camera, const FrameTexture& texture) {
+void drawCameraWindow(const CameraCapture& camera, const FrameTexture& texture,
+                      const DetectionView& detection) {
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(viewport->WorkPos, ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(viewport->WorkSize, ImGuiCond_FirstUseEver);
@@ -87,12 +102,21 @@ void drawCameraWindow(const CameraCapture& camera, const FrameTexture& texture) 
         const CameraState state = camera.state();
         if (texture.valid()) {
             ImGui::Text("Camera %s  |  %dx%d  |  %.1f FPS", toString(state), texture.width(),
-                        texture.height(), camera.captureFps());
+                        texture.height(), static_cast<double>(camera.captureFps()));
         } else {
             ImGui::Text("Camera %s", toString(state));
         }
         if (state == CameraState::Failed) {
             ImGui::TextDisabled("See the console for the reason.");
+        }
+
+        const DetectionStatus status = detectionStatus(detection.worker, state);
+        drawDetectionStatus(detection, status, state);
+        if (Clock::now() < detection.alertUntil) {
+            ImGui::TextColored(kAlertColor, "ALERT: someone is behind you");
+        } else {
+            // Keeps the preview from jumping when the alert line appears.
+            ImGui::TextUnformatted("");
         }
 
         const ImVec2 avail = ImGui::GetContentRegionAvail();
@@ -104,34 +128,83 @@ void drawCameraWindow(const CameraCapture& camera, const FrameTexture& texture) 
             ImGui::SetCursorPos(ImVec2(cursor.x + (avail.x - size.width) * 0.5f,
                                        cursor.y + (avail.y - size.height) * 0.5f));
             ImGui::Image(texture.imTextureId(), ImVec2(size.width, size.height));
+            // Boxes only while they describe what the camera shows now.
+            if (status == DetectionStatus::Running) {
+                drawDetectionBoxes(detection, ImGui::GetItemRectMin(), size);
+            }
         }
     }
     ImGui::End();
 }
 
-int run() {
-    printDiagnostics();
+int run(int argc, char** argv) {
+    const std::optional<Options> options = parseArguments(argc, argv, std::cerr);
+    if (!options) {
+        return 2;
+    }
+    printDiagnostics(std::cout);
+
+    // OpenCV's default (one thread per logical CPU) measured 28 ms per inference but ~5 cores
+    // busy at 30 results/s; one thread is ~50 ms per inference, only just enough for the 20
+    // results/s the detection thread paces itself to, for 3-4x less CPU per inference.
+    cv::setNumThreads(kOpenCvThreads);
+    preferSoftwareVideoTransforms();
+
+    // Started first, so the device's start-up (well over a second to the first frame) overlaps
+    // the model load and window creation instead of following them. Measured on the target
+    // laptop this did not bring the first frame forward: ~1.6 s after launch either way, the
+    // camera just takes ~150 ms longer when it starts alongside the rest.
+    CameraCapture camera(kCameraIndex);
+
+    // Loaded here, not on the detection thread: file I/O stays off that thread, and the warm-up
+    // inference is done before it sees a frame. The default model is looked for in the working
+    // directory (running from the repo root), then next to the executable.
+    const std::array<std::filesystem::path, 2> modelDirs = {std::filesystem::path(),
+                                                            executableDir()};
+    const std::filesystem::path modelPath =
+        resolveModelPath(options->model, kDefaultModel, modelDirs);
+    std::unique_ptr<PersonDetector> detector = PersonDetector::load(modelPath);
+    if (detector) {
+        std::cout << std::format("detector: {}, input {}x{}\n", toUtf8(modelPath),
+                                 detector->inputSize().width, detector->inputSize().height);
+    } else {
+        std::cerr << "detector: detection disabled; the preview still runs\n";
+    }
+    // stdout is fully buffered when redirected; the diagnostics must not wait for exit.
+    std::cout.flush();
 
     const auto window = AppWindow::create(L"behind-you", kWindowWidth, kWindowHeight);
     if (!window) {
         return 1;
     }
 
-    // Declared after the window so they are released while the D3D device still exists.
-    CameraCapture camera(kCameraIndex);
+    // The worker is declared after the camera so it stops before the camera it reads from; the
+    // texture after the window so it is released while the D3D device still exists.
+    std::unique_ptr<DetectionWorker> worker;
+    if (detector) {
+        worker = std::make_unique<DetectionWorker>(camera.frames(), std::move(detector));
+    }
     FrameTexture texture;
     cv::Mat frame;
     std::uint64_t frameSequence = 0;
+    DetectionView detection;
+    detection.worker = worker.get();
 
     while (window->pumpMessages()) {
+        // Before beginFrame(), which returns false while the window is minimized or covered:
+        // alerts and failures must still be logged then.
+        pollDetection(detection, Clock::now(), std::cerr);
         if (!window->beginFrame()) {
             continue;
         }
         if (camera.copyLatest(frame, frameSequence)) {
             texture.update(window->device(), window->context(), frame);
         }
-        drawCameraWindow(camera, texture);
+        drawCameraWindow(camera, texture, detection);
         window->endFrame();
+    }
+    if (worker) {
+        printDetectionSummary(std::cerr, worker->stats());
     }
     return 0;
 }
@@ -140,6 +213,6 @@ int run() {
 
 }  // namespace behind_you
 
-int main() {
-    return behind_you::run();
+int main(int argc, char** argv) {
+    return behind_you::run(argc, argv);
 }

@@ -13,4 +13,16 @@ ImageSize fitPreservingAspect(float srcWidth, float srcHeight, float availWidth,
     return {srcWidth * scale, srcHeight * scale};
 }
 
+ImageRect mapToDisplay(const ImageRect& inFrame, ImageSize frame, float originX, float originY,
+                       ImageSize displayed) {
+    if (frame.width <= 0.0f || frame.height <= 0.0f || displayed.width <= 0.0f ||
+        displayed.height <= 0.0f) {
+        return {};
+    }
+    const float sx = displayed.width / frame.width;
+    const float sy = displayed.height / frame.height;
+    return {originX + inFrame.x * sx, originY + inFrame.y * sy, inFrame.width * sx,
+            inFrame.height * sy};
+}
+
 }  // namespace behind_you

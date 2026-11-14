@@ -1,7 +1,8 @@
 #include "app_window.hpp"
 
 #include <chrono>
-#include <cstdio>
+#include <format>
+#include <iostream>
 #include <iterator>
 #include <thread>
 #include <type_traits>
@@ -143,7 +144,7 @@ struct AppWindow::Impl {
         ComPtr<ID3D11Texture2D> backBuffer;
         if (FAILED(swapChain->GetBuffer(0, IID_PPV_ARGS(&backBuffer))) ||
             FAILED(device->CreateRenderTargetView(backBuffer.Get(), nullptr, &renderTarget))) {
-            std::fprintf(stderr, "window: failed to create the render target view\n");
+            std::cerr << "window: failed to create the render target view\n";
             return false;
         }
         return true;
@@ -214,7 +215,7 @@ std::unique_ptr<AppWindow> AppWindow::create(const wchar_t* title, int width, in
     const HINSTANCE instance = GetModuleHandleW(nullptr);
     auto impl = std::make_unique<Impl>(instance);
     if (!impl->windowClass.valid()) {
-        std::fprintf(stderr, "window: RegisterClassExW failed (error %lu)\n", GetLastError());
+        std::cerr << std::format("window: RegisterClassExW failed (error {})\n", GetLastError());
         return nullptr;
     }
 
@@ -222,7 +223,7 @@ std::unique_ptr<AppWindow> AppWindow::create(const wchar_t* title, int width, in
                                      CW_USEDEFAULT, CW_USEDEFAULT, width, height, nullptr,
                                      nullptr, instance, impl.get()));
     if (!impl->hwnd) {
-        std::fprintf(stderr, "window: CreateWindowExW failed (error %lu)\n", GetLastError());
+        std::cerr << std::format("window: CreateWindowExW failed (error {})\n", GetLastError());
         return nullptr;
     }
 
@@ -256,8 +257,8 @@ std::unique_ptr<AppWindow> AppWindow::create(const wchar_t* title, int width, in
         }
     }
     if (FAILED(hr)) {
-        std::fprintf(stderr, "window: D3D11CreateDeviceAndSwapChain failed (0x%08lx)\n",
-                     static_cast<unsigned long>(hr));
+        std::cerr << std::format("window: D3D11CreateDeviceAndSwapChain failed (0x{:08x})\n",
+                                 static_cast<unsigned long>(hr));
         return nullptr;
     }
     if (!impl->createRenderTarget()) {
@@ -266,7 +267,7 @@ std::unique_ptr<AppWindow> AppWindow::create(const wchar_t* title, int width, in
 
     if (!impl->imgui.init(impl->hwnd.get(), impl->device.Get(), impl->context.Get(),
                           dpiScale)) {
-        std::fprintf(stderr, "window: Dear ImGui backend initialisation failed\n");
+        std::cerr << "window: Dear ImGui backend initialisation failed\n";
         return nullptr;
     }
 
@@ -305,7 +306,7 @@ bool AppWindow::beginFrame() {
         impl.renderTarget.Reset();
         if (FAILED(impl.swapChain->ResizeBuffers(0, impl.pendingWidth, impl.pendingHeight,
                                                  DXGI_FORMAT_UNKNOWN, 0))) {
-            std::fprintf(stderr, "window: ResizeBuffers failed\n");
+            std::cerr << "window: ResizeBuffers failed\n";
         }
         impl.pendingWidth = 0;
         impl.pendingHeight = 0;
