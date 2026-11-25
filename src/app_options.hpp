@@ -10,6 +10,9 @@ namespace behind_you {
 struct Options {
     // --model <path>; empty to use the default export.
     std::optional<std::filesystem::path> model;
+    // --demo-notifications: raise one notification of each kind at start-up, to see them
+    // stack and vanish without a second person or a failing camera.
+    bool demoNotifications = false;
 };
 
 // Reads the command line. For anything it does not understand it writes the usage to `err` and

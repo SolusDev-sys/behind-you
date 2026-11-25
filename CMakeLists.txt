@@ -45,9 +45,12 @@ add_library(behind-you-core STATIC
     src/frame_texture.cpp
     src/image_layout.cpp
     src/inference_pacer.cpp
+    src/notification_stack.cpp
+    src/notification_view.cpp
     src/rate_meter.cpp
     src/person_detector.cpp
     src/presence_tracker.cpp
+    src/status_notifications.cpp
     src/yolo_postprocess.cpp
 )
 target_include_directories(behind-you-core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)

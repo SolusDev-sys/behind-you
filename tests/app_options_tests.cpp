@@ -20,7 +20,8 @@ using std::filesystem::path;
 
 namespace {
 
-const std::string kUsage = "usage: behind-you [--model <path to YOLOv8 .onnx>]\n";
+const std::string kUsage =
+    "usage: behind-you [--model <path to YOLOv8 .onnx>] [--demo-notifications]\n";
 
 // parseArguments on `args`, which leave out the program name. `err` gets what it wrote.
 std::optional<Options> parse(std::vector<const char*> args, std::string& err) {
@@ -49,6 +50,26 @@ TEST_CASE("parseArguments accepts no arguments and --model") {
     const std::optional<Options> model = parse({"--model", "some/dir/yolo.onnx"}, err);
     REQUIRE(model.has_value());
     CHECK(model->model == path("some/dir/yolo.onnx"));
+    CHECK(err.empty());
+}
+
+TEST_CASE("parseArguments turns the notification demo on only when asked") {
+    std::string err;
+    const std::optional<Options> none = parse({}, err);
+    REQUIRE(none.has_value());
+    CHECK_FALSE(none->demoNotifications);
+
+    const std::optional<Options> demo = parse({"--demo-notifications"}, err);
+    REQUIRE(demo.has_value());
+    CHECK(demo->demoNotifications);
+    CHECK(err.empty());
+
+    // Alongside --model, in either order.
+    const std::optional<Options> both =
+        parse({"--demo-notifications", "--model", "yolo.onnx"}, err);
+    REQUIRE(both.has_value());
+    CHECK(both->demoNotifications);
+    CHECK(both->model == path("yolo.onnx"));
     CHECK(err.empty());
 }
 

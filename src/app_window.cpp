@@ -1,12 +1,15 @@
 #include "app_window.hpp"
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <format>
 #include <iostream>
 #include <iterator>
 #include <thread>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include <d3d11.h>
 #include <imgui.h>
@@ -28,6 +31,16 @@ using Microsoft::WRL::ComPtr;
 constexpr wchar_t kWindowClassName[] = L"behind-you-window";
 constexpr float kClearColor[4] = {0.08f, 0.08f, 0.10f, 1.0f};
 constexpr auto kOccludedSleep = std::chrono::milliseconds(10);
+
+// What Dear ImGui's viewport flags do not give a popup's window:
+// - WS_EX_TRANSPARENT (which needs WS_EX_LAYERED) lets the mouse through to the windows of
+//   other programs; ImGui's NoInputs only does so for windows of this thread.
+// - WS_EX_NOACTIVATE keeps the window from being activated by anything at all, not only by
+//   the click and the first show that the viewport flags cover.
+// Being layered also gives the window an opacity.
+constexpr LONG_PTR kPopupStyles = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE;
+
+static_assert(std::is_same_v<ImGuiID, unsigned int>, "AppWindow::setPopup takes an ImGuiID");
 
 class WindowClass {
 public:
@@ -92,6 +105,10 @@ public:
         ImGuiIO& io = ImGui::GetIO();
         // Window layout is not worth persisting yet, and this keeps imgui.ini out of the cwd.
         io.IniFilename = nullptr;
+        // An ImGui window outside the main window becomes an OS window of its own: that is
+        // what puts a notification in the corner of the screen. Set before the backends are
+        // initialised, which is when they set up their side of it.
+        io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;
 
         applyDpiScale(dpiScale);
 
@@ -136,9 +153,37 @@ struct AppWindow::Impl {
     UINT pendingHeight = 0;
     // Set by WM_DPICHANGED, applied at the start of the next frame; 0 when nothing is pending.
     float pendingDpiScale = 0.0f;
+    // DXGI's word on the last present: covered, or the screen is locked.
     bool occluded = false;
+    // Decided by beginFrame() for the frame it starts: occluded or minimized, so nothing of
+    // this window is drawn or presented.
+    bool hidden = false;
+    // When the last endFrame() had presented the windows outside this one.
+    std::chrono::steady_clock::time_point popupsPresented{};
+
+    // A viewport setPopup() was called for. Kept for as long as the app runs: a popup's OS
+    // window may be closed and opened again, and must then be made a popup again.
+    struct Popup {
+        ImGuiID id = 0;
+        // The opacity its OS window has, 0..255; -1 while it has none from here (no OS window
+        // yet, or one this has not made a popup).
+        int applied = -1;
+        // The opacity it gets once what it shows in this frame has been presented.
+        int target = 0;
+    };
+    // Grows only when a viewport is first made a popup, so not per frame (UI thread only).
+    std::vector<Popup> popups;
+
+    // Dear ImGui's backend functions that the popup hooks call through to.
+    void (*backendCreateWindow)(ImGuiViewport*) = nullptr;
+    void (*backendSwapBuffers)(ImGuiViewport*, void*) = nullptr;
 
     explicit Impl(HINSTANCE instance) : windowClass(instance, windowProc) {}
+
+    Popup* findPopup(ImGuiID id) {
+        const auto found = std::ranges::find(popups, id, &Popup::id);
+        return found != popups.end() ? &*found : nullptr;
+    }
 
     bool createRenderTarget() {
         ComPtr<ID3D11Texture2D> backBuffer;
@@ -206,6 +251,62 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
+AppWindow::Impl& implOfContext() {
+    return *static_cast<AppWindow::Impl*>(ImGui::GetIO().UserData);
+}
+
+HWND popupHandle(const ImGuiViewport& viewport) {
+    return viewport.PlatformWindowCreated ? static_cast<HWND>(viewport.PlatformHandleRaw)
+                                          : nullptr;
+}
+
+void applyAlpha(HWND hwnd, AppWindow::Impl::Popup& popup, int alpha) {
+    SetLayeredWindowAttributes(hwnd, 0, static_cast<BYTE>(alpha), LWA_ALPHA);
+    popup.applied = alpha;
+}
+
+// Fully transparent until its content is presented: a window that just became layered has no
+// opacity yet.
+void makePopup(HWND hwnd, AppWindow::Impl::Popup& popup) {
+    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, GetWindowLongPtrW(hwnd, GWL_EXSTYLE) | kPopupStyles);
+    applyAlpha(hwnd, popup, 0);
+}
+
+// Platform_CreateWindow: a popup's window gets its styles before Dear ImGui first shows it,
+// so not even its first frame catches a click or can be activated. The backend's own
+// UpdateWindow leaves them alone: it only rewrites the styles when the viewport's flags change.
+void createWindowHook(ImGuiViewport* viewport) {
+    AppWindow::Impl& impl = implOfContext();
+    impl.backendCreateWindow(viewport);
+    AppWindow::Impl::Popup* const popup = impl.findPopup(viewport->ID);
+    const HWND hwnd = static_cast<HWND>(viewport->PlatformHandleRaw);
+    if (popup != nullptr && hwnd != nullptr) {
+        makePopup(hwnd, *popup);
+    }
+}
+
+// Renderer_SwapBuffers: a popup's opacity is raised right after its window has presented what
+// it shows in this frame, and not before, so it never shows the old content more opaquely.
+void swapBuffersHook(ImGuiViewport* viewport, void* renderArg) {
+    AppWindow::Impl& impl = implOfContext();
+    impl.backendSwapBuffers(viewport, renderArg);
+    AppWindow::Impl::Popup* const popup = impl.findPopup(viewport->ID);
+    const HWND hwnd = popupHandle(*viewport);
+    if (popup != nullptr && hwnd != nullptr && popup->applied >= 0 &&
+        popup->target > popup->applied) {
+        applyAlpha(hwnd, *popup, popup->target);
+    }
+}
+
+void installPopupHooks(AppWindow::Impl& impl) {
+    ImGui::GetIO().UserData = &impl;
+    ImGuiPlatformIO& platform = ImGui::GetPlatformIO();
+    impl.backendCreateWindow = platform.Platform_CreateWindow;
+    impl.backendSwapBuffers = platform.Renderer_SwapBuffers;
+    platform.Platform_CreateWindow = createWindowHook;
+    platform.Renderer_SwapBuffers = swapBuffersHook;
+}
+
 }  // namespace
 
 std::unique_ptr<AppWindow> AppWindow::create(const wchar_t* title, int width, int height) {
@@ -270,6 +371,8 @@ std::unique_ptr<AppWindow> AppWindow::create(const wchar_t* title, int width, in
         std::cerr << "window: Dear ImGui backend initialisation failed\n";
         return nullptr;
     }
+    // Into the backends just set up, before any window outside this one can be opened.
+    installPopupHooks(*impl);
 
     ShowWindow(impl->hwnd.get(), SW_SHOWDEFAULT);
     UpdateWindow(impl->hwnd.get());
@@ -292,15 +395,22 @@ bool AppWindow::pumpMessages() {
     return true;
 }
 
-bool AppWindow::beginFrame() {
+bool AppWindow::beginFrame(bool popupsPending) {
     Impl& impl = *impl_;
-    if (impl.occluded) {
-        if (impl.swapChain->Present(0, DXGI_PRESENT_TEST) == DXGI_STATUS_OCCLUDED) {
-            std::this_thread::sleep_for(kOccludedSleep);
-            return false;
-        }
+    if (impl.occluded &&
+        impl.swapChain->Present(0, DXGI_PRESENT_TEST) != DXGI_STATUS_OCCLUDED) {
         impl.occluded = false;
     }
+    // Minimized is asked of the window itself. DXGI did not report a minimized window as
+    // occluded in 3 s of presenting to it (180 frames, measured on the target laptop), so
+    // going by DXGI alone every frame was still drawn in full while minimized.
+    impl.hidden = impl.occluded || (impl.hwnd && IsIconic(impl.hwnd.get()) != FALSE);
+    if (impl.hidden && !popupsPending) {
+        std::this_thread::sleep_for(kOccludedSleep);
+        return false;
+    }
+    // If hidden, there is something to draw outside this window: the frame goes ahead and
+    // endFrame() leaves this window out of it.
 
     if (impl.pendingWidth != 0 && impl.pendingHeight != 0) {
         impl.renderTarget.Reset();
@@ -328,15 +438,68 @@ void AppWindow::endFrame() {
     Impl& impl = *impl_;
     ImGui::Render();
 
-    ID3D11RenderTargetView* const target = impl.renderTarget.Get();
-    impl.context->OMSetRenderTargets(1, &target, nullptr);
-    if (target != nullptr) {
-        impl.context->ClearRenderTargetView(target, kClearColor);
+    if (!impl.hidden) {
+        ID3D11RenderTargetView* const target = impl.renderTarget.Get();
+        impl.context->OMSetRenderTargets(1, &target, nullptr);
+        if (target != nullptr) {
+            impl.context->ClearRenderTargetView(target, kClearColor);
+        }
+        ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
     }
-    ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
 
+    // The OS windows of ImGui windows outside this one (notifications): created, moved,
+    // drawn and destroyed here. They are presented without vsync.
+    ImGui::UpdatePlatformWindows();
+    ImGui::RenderPlatformWindowsDefault();
+    // Taken here, before this function's own wait (the pause or the vsync below), which is
+    // not part of how long a popup took to appear.
+    impl.popupsPresented = std::chrono::steady_clock::now();
+
+    if (impl.hidden) {
+        // Nothing of this window to present, so no vsync to wait for: the same pause as a
+        // skipped frame keeps the loop from spinning while only popups are drawn.
+        std::this_thread::sleep_for(kOccludedSleep);
+        return;
+    }
     // Vsync caps the UI at the display rate, which keeps idle CPU low.
     impl.occluded = impl.swapChain->Present(1, 0) == DXGI_STATUS_OCCLUDED;
+}
+
+void AppWindow::setPopup(unsigned int viewportId, float opacity, bool newContent) {
+    // A click-through main window could not be used at all, which is what a notification
+    // would do to it if it were ever merged into this window.
+    if (viewportId == ImGui::GetMainViewport()->ID) {
+        return;
+    }
+    Impl& impl = *impl_;
+    Impl::Popup* popup = impl.findPopup(viewportId);
+    if (popup == nullptr) {
+        popup = &impl.popups.emplace_back(Impl::Popup{viewportId});
+    }
+    popup->target = static_cast<int>(std::lround(std::clamp(opacity, 0.0f, 1.0f) * 255.0f));
+
+    // Without an OS window yet, the hook that opens it does the rest.
+    const ImGuiViewport* const viewport = ImGui::FindViewportByID(viewportId);
+    const HWND hwnd = viewport != nullptr ? popupHandle(*viewport) : nullptr;
+    if (hwnd == nullptr) {
+        return;
+    }
+    if (popup->applied < 0) {
+        // Opened before the first call for it.
+        makePopup(hwnd, *popup);
+    }
+    const int now = newContent ? 0 : popup->target;
+    if (now < popup->applied) {
+        applyAlpha(hwnd, *popup, now);
+    }
+}
+
+bool AppWindow::visible() const {
+    return !impl_->hidden;
+}
+
+std::chrono::steady_clock::time_point AppWindow::popupsPresented() const {
+    return impl_->popupsPresented;
 }
 
 ID3D11Device* AppWindow::device() const {

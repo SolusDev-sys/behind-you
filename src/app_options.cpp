@@ -13,8 +13,10 @@ std::optional<Options> parseArguments(int argc, const char* const* argv, std::os
         const std::string_view arg = argv[i];
         if (arg == "--model" && i + 1 < argc) {
             options.model = argv[++i];
+        } else if (arg == "--demo-notifications") {
+            options.demoNotifications = true;
         } else {
-            err << "usage: behind-you [--model <path to YOLOv8 .onnx>]\n";
+            err << "usage: behind-you [--model <path to YOLOv8 .onnx>] [--demo-notifications]\n";
             return std::nullopt;
         }
     }

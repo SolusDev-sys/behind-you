@@ -42,6 +42,9 @@ struct AlertEvent {
     // the two values (plus the camera's own delay, which nothing here can measure). Empty if
     // there was no such frame: start-up, or a pause before the streak.
     std::optional<float> sinceLastUnseenMs;
+    // When the alert was raised: the moment both values above are measured to. Whoever shows
+    // the alert can add its own delay from here.
+    std::chrono::steady_clock::time_point raisedAt{};
 };
 
 // Totals since the worker started. Counted on the detection thread for every result, so they

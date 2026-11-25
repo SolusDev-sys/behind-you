@@ -68,6 +68,7 @@ void DetectionWorker::processFrame(Clock::time_point taken, std::uint64_t frameS
         // A copy, as back_ itself goes to results_. At most one alert per cooldown, so this
         // copy's occasional allocation is not a per-frame one.
         alertBack_.result = back_;
+        alertBack_.raisedAt = done;
         alertBack_.sinceFirstSeenMs = Ms(done - alert->firstSeen).count();
         alertBack_.sinceLastUnseenMs.reset();
         if (alert->lastUnseen) {

@@ -2,8 +2,12 @@
 
 Watches your laptop webcam and shows a small popup in the corner of the screen when someone appears behind you.
 
-Status: early development. The app shows a live webcam preview with detected people boxed, and
-an on-screen ALERT when a second person stays in view; the corner popup is not implemented yet.
+Status: early development. The app shows a live webcam preview with detected people boxed. When
+a second person stays in view it shows a notification in the bottom-right corner of the primary
+screen, also while the app is minimized or behind other windows, and an ALERT line in the
+preview. Notifications stack (at most three), vanish after about five seconds, let clicks
+through and never take the keyboard. A lost or reconnected camera and a detection error are
+reported the same way.
 
 ## Build (Windows)
 
@@ -27,6 +31,9 @@ Requirements: Visual Studio 2026 with the C++ workload (includes vcpkg), CMake â
 6. Run the app from the repository root: `build\msvc\Release\behind-you.exe`
    (or `--model <path>` for another export). Without a model the preview still runs, with
    detection off. Diagnostics (camera errors, versions, alerts) go to the console.
+
+   `--demo-notifications` raises one notification of each kind at start-up, a second apart, to
+   see them stack and vanish without a second person in view.
 
    The camera opens at 1280Ã—720. Media Foundation hardware transforms are off by default: on the
    target laptop (Intel UHD 630) they slowed camera startup from ~2.0 s to ~6.0 s to the first

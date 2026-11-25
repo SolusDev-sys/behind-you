@@ -1,4 +1,5 @@
-// Milestone 2: live webcam preview with person detection and the alert decision.
+// Milestone 3: live webcam preview with person detection, and a notification in the corner of
+// the screen when someone appears behind the user.
 
 #include <array>
 #include <chrono>
@@ -20,8 +21,11 @@
 #include "diagnostics.hpp"
 #include "frame_texture.hpp"
 #include "image_layout.hpp"
+#include "notification_stack.hpp"
+#include "notification_view.hpp"
 #include "path_text.hpp"
 #include "person_detector.hpp"
+#include "status_notifications.hpp"
 
 namespace behind_you {
 
@@ -97,6 +101,9 @@ void drawCameraWindow(const CameraCapture& camera, const FrameTexture& texture,
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(viewport->WorkPos, ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(viewport->WorkSize, ImGuiCond_FirstUseEver);
+    // Multi-viewports are on for the notifications only: without this, dragging the preview
+    // over the edge of the app window would turn it into an OS window of its own.
+    ImGui::SetNextWindowViewport(viewport->ID);
 
     if (ImGui::Begin("Camera")) {
         const CameraState state = camera.state();
@@ -190,18 +197,52 @@ int run(int argc, char** argv) {
     DetectionView detection;
     detection.worker = worker.get();
 
+    NotificationStack notifications;
+    NotificationView notificationView;
+    StatusWatcher statusWatcher;
+    std::optional<NotificationDemo> demo;
+    if (options->demoNotifications) {
+        demo.emplace();
+    }
+    // An alert's notification was added and has not been through a frame yet.
+    bool alertPopupPending = false;
+
     while (window->pumpMessages()) {
-        // Before beginFrame(), which returns false while the window is minimized or covered:
-        // alerts and failures must still be logged then.
-        pollDetection(detection, Clock::now(), std::cerr);
-        if (!window->beginFrame()) {
+        // All of this before beginFrame(), which starts no frame while the window is minimized
+        // or hidden unless a notification needs one: alerts and failures must still be
+        // logged then, and that is when a notification matters most.
+        const Clock::time_point now = Clock::now();
+        if (pollDetection(detection, now, std::cerr)) {
+            addAlertNotification(notifications, detection.alert, now);
+            alertPopupPending = true;
+        }
+        const CameraState cameraState = camera.state();
+        statusWatcher.update(cameraState, detectionStatus(worker.get(), cameraState), now,
+                             notifications);
+        if (demo) {
+            demo->update(now, notifications);
+        }
+        notifications.expire(now);
+
+        if (!window->beginFrame(notificationView.wantsFrame(notifications))) {
             continue;
         }
-        if (camera.copyLatest(frame, frameSequence)) {
-            texture.update(window->device(), window->context(), frame);
+        // While the window is hidden the frame is for the notifications alone.
+        if (window->visible()) {
+            if (camera.copyLatest(frame, frameSequence)) {
+                texture.update(window->device(), window->context(), frame);
+            }
+            drawCameraWindow(camera, texture, detection);
         }
-        drawCameraWindow(camera, texture, detection);
+        notificationView.draw(notifications, now, *window);
         window->endFrame();
+
+        if (alertPopupPending) {
+            // endFrame() has moved the notification's window into the corner and presented
+            // it, all in the frame that first drew it.
+            logPopupShown(std::cerr, detection.alert, window->popupsPresented());
+            alertPopupPending = false;
+        }
     }
     if (worker) {
         printDetectionSummary(std::cerr, worker->stats());

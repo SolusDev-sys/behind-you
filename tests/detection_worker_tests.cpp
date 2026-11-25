@@ -176,6 +176,26 @@ TEST_CASE("DetectionWorker times an alert from the first frame that showed the p
     CHECK(*alert.sinceLastUnseenMs - alert.sinceFirstSeenMs >= 299.0f);
 }
 
+TEST_CASE("DetectionWorker stamps an alert with the time it was raised") {
+    // The popup's delay is measured from this stamp, so it must be the moment of the alert:
+    // after the frames that raised it were published, and no later than it could be read.
+    FrameSlot slot;
+    std::atomic<int> calls{0};
+    DetectionWorker worker(slot,
+                           std::make_unique<FakeDetector>(std::vector<int>{2, 2, 2}, calls));
+    const auto before = std::chrono::steady_clock::now();
+    for (int i = 0; i < 3; ++i) {
+        REQUIRE(publishAndWait(slot, calls));
+    }
+    AlertEvent alert;
+    std::uint64_t alertCount = 0;
+    REQUIRE(alertRaised(worker, alert, alertCount));
+    const auto after = std::chrono::steady_clock::now();
+
+    CHECK(alert.raisedAt > before);
+    CHECK(alert.raisedAt <= after);
+}
+
 TEST_CASE("DetectionWorker does not complete a streak across a pause") {
     // Regression: results before and after a camera dropout counted as consecutive.
     PresenceRules rules;

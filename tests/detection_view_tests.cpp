@@ -26,6 +26,7 @@ using behind_you::DetectionWorker;
 using behind_you::FrameSlot;
 using behind_you::kAlertDisplay;
 using behind_you::logAlert;
+using behind_you::logPopupShown;
 using behind_you::pollDetection;
 using behind_you::printDetectionSummary;
 using behind_you::test::eventually;
@@ -99,12 +100,69 @@ TEST_CASE("printDetectionSummary prints nothing without two results in a row") {
     CHECK(summaryText(single).empty());
 }
 
+TEST_CASE("logPopupShown adds the popup's own delay to both of the alert's times") {
+    AlertEvent alert;
+    alert.raisedAt = TimePoint{} + std::chrono::seconds(50);
+    alert.sinceFirstSeenMs = 152.4f;
+    alert.sinceLastUnseenMs = 219.0f;
+
+    std::ostringstream out;
+    logPopupShown(out, alert, alert.raisedAt + std::chrono::milliseconds(20));
+    CHECK(out.str() ==
+          "popup: shown 20 ms after the alert; 172 ms after taking the first frame that showed "
+          "them, 239 ms after the last that did not\n");
+}
+
+TEST_CASE("logPopupShown leaves out the last unseen frame when there was none") {
+    AlertEvent alert;
+    alert.raisedAt = TimePoint{} + std::chrono::seconds(50);
+    alert.sinceFirstSeenMs = 100.0f;
+
+    std::ostringstream out;
+    logPopupShown(out, alert, alert.raisedAt + std::chrono::milliseconds(7));
+    CHECK(out.str() ==
+          "popup: shown 7 ms after the alert; 107 ms after taking the first frame that showed "
+          "them\n");
+}
+
 TEST_CASE("pollDetection does nothing without a worker") {
     DetectionView view;
     std::ostringstream log;
-    pollDetection(view, TimePoint{}, log);
+    CHECK_FALSE(pollDetection(view, TimePoint{}, log));
     CHECK(log.str().empty());
     CHECK(view.alertCount == 0);
+}
+
+TEST_CASE("pollDetection reports an alert once, in the call that takes it over") {
+    // The caller raises the notification on this, so it must be true exactly once per alert.
+    FrameSlot slot;
+    std::atomic<int> calls{0};
+    const auto worker = scriptedWorker(slot, {2, 2, 2}, calls);
+    DetectionView view;
+    view.worker = worker.get();
+    std::ostringstream log;
+
+    // Results without an alert are not one.
+    REQUIRE(publishAndWait(slot, calls));
+    REQUIRE(eventually([&] {
+        const bool alerted = pollDetection(view, TimePoint{}, log);
+        CHECK_FALSE(alerted);
+        return view.result.frameSequence == 1;
+    }));
+
+    REQUIRE(publishAndWait(slot, calls));
+    REQUIRE(publishAndWait(slot, calls));
+    int alerts = 0;
+    REQUIRE(eventually([&] {
+        alerts += pollDetection(view, TimePoint{}, log) ? 1 : 0;
+        return view.alertCount == 1 && view.result.frameSequence == 3;
+    }));
+    CHECK(alerts == 1);
+    CHECK(view.alert.result.people.size() == 2);
+
+    for (int i = 0; i < 10; ++i) {
+        CHECK_FALSE(pollDetection(view, TimePoint{}, log));
+    }
 }
 
 TEST_CASE("pollDetection takes the newest result and logs each alert once") {

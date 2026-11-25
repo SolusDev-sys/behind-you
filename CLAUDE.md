@@ -6,7 +6,7 @@ Windows desktop app: watches the laptop webcam and shows a Steam-style "friend o
 - C++20, MSVC, CMake presets, vcpkg manifest mode (`vcpkg.json`)
 - OpenCV 4.14 (`dnn`, `videoio` via MSMF) for capture and inference
 - YOLOv8n exported to ONNX (`models/`, see `models/README.md`); only class 0 (person) matters
-- Dear ImGui with Win32 + DX11 backends for the UI
+- Dear ImGui, docking branch (vcpkg feature `docking-experimental`), with Win32 + DX11 backends for the UI; multi-viewports put notifications in OS windows of their own
 - License: AGPL-3.0 (required by YOLOv8)
 
 ## Hardware target

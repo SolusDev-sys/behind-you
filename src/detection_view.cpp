@@ -4,17 +4,19 @@
 
 namespace behind_you {
 
-void pollDetection(DetectionView& view, std::chrono::steady_clock::time_point now,
+bool pollDetection(DetectionView& view, std::chrono::steady_clock::time_point now,
                    std::ostream& log) {
     if (view.worker == nullptr) {
-        return;
+        return false;
     }
     view.worker->printFailures(log);
-    if (view.worker->copyLatestAlert(view.alert, view.alertCount)) {
+    const bool alerted = view.worker->copyLatestAlert(view.alert, view.alertCount);
+    if (alerted) {
         view.alertUntil = now + kAlertDisplay;
         logAlert(log, view.alert);
     }
     view.worker->copyLatest(view.result, view.sequence);
+    return alerted;
 }
 
 DetectionStatus detectionStatus(const DetectionWorker* worker, CameraState camera) {
@@ -44,6 +46,20 @@ void logAlert(std::ostream& out, const AlertEvent& alert) {
         out << std::format("  person {:.2f} at x={:.0f} y={:.0f} w={:.0f} h={:.0f}\n", p.score,
                            p.box.x, p.box.y, p.box.width, p.box.height);
     }
+}
+
+void logPopupShown(std::ostream& out, const AlertEvent& alert,
+                   std::chrono::steady_clock::time_point shown) {
+    const float sinceAlertMs =
+        std::chrono::duration<float, std::milli>(shown - alert.raisedAt).count();
+    out << std::format("popup: shown {:.0f} ms after the alert; {:.0f} ms after taking the first "
+                       "frame that showed them",
+                       sinceAlertMs, alert.sinceFirstSeenMs + sinceAlertMs);
+    if (alert.sinceLastUnseenMs) {
+        out << std::format(", {:.0f} ms after the last that did not",
+                           *alert.sinceLastUnseenMs + sinceAlertMs);
+    }
+    out << '\n';
 }
 
 void printDetectionSummary(std::ostream& out, const DetectionStats& stats) {

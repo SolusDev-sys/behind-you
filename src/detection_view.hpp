@@ -25,8 +25,9 @@ struct DetectionView {
 
 // Takes over what the worker produced since the last call, and writes the console lines about
 // it to `log`: inference failures and each alert. The alert decision itself runs on the
-// detection thread; this only shows and logs it. Does nothing without a worker.
-void pollDetection(DetectionView& view, std::chrono::steady_clock::time_point now,
+// detection thread; this only shows and logs it. Returns true if an alert arrived (it is then
+// in view.alert), so the caller can raise its notification. Does nothing without a worker.
+bool pollDetection(DetectionView& view, std::chrono::steady_clock::time_point now,
                    std::ostream& log);
 
 // What the UI may say about detection. Only Running means the last result describes what the
@@ -44,6 +45,12 @@ DetectionStatus detectionStatus(const DetectionWorker* worker, CameraState camer
 // The console lines for one alert: how long it took, then each person's score and box, which
 // make a false alert diagnosable without saving any image.
 void logAlert(std::ostream& out, const AlertEvent& alert);
+
+// The console line for an alert's popup, once it is on screen at `shown`: how long that took
+// from the alert, and so from the two frames that bound the person's appearance. The popup
+// target (CLAUDE.md) is measured from the appearance, which lies between those two.
+void logPopupShown(std::ostream& out, const AlertEvent& alert,
+                   std::chrono::steady_clock::time_point shown);
 
 // The line printed at exit. Nothing if detection never produced two results in a row.
 void printDetectionSummary(std::ostream& out, const DetectionStats& stats);

@@ -23,11 +23,15 @@ add_executable(behind-you-tests
     image_layout_tests.cpp
     inference_pacer_tests.cpp
     latest_slot_tests.cpp
+    notification_benchmarks.cpp
+    notification_stack_tests.cpp
+    notification_view_tests.cpp
     opencv_threads_tests.cpp
     person_detector_benchmarks.cpp
     person_detector_tests.cpp
     presence_tracker_tests.cpp
     rate_meter_tests.cpp
+    status_notifications_tests.cpp
     yolo_postprocess_tests.cpp
 )
 target_include_directories(behind-you-tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")

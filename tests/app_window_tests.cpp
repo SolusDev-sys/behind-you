@@ -58,6 +58,50 @@ TEST_CASE("AppWindow keeps rendering after the window is resized") {
     window->endFrame();
 }
 
+TEST_CASE("AppWindow draws nothing while minimized, unless popups are pending") {
+    const auto window = createTestWindow();
+    REQUIRE(window);
+    REQUIRE(window->pumpMessages());
+    REQUIRE(window->beginFrame());
+    CHECK(window->visible());
+    window->endFrame();
+
+    // Regression: only DXGI was asked, and it kept accepting frames for a minimized window
+    // (180 of them in 3 s when measured), so the preview was drawn in full while minimized.
+    ShowWindow(window->nativeHandle(), SW_SHOWMINNOACTIVE);
+    REQUIRE(window->pumpMessages());
+    CHECK_FALSE(window->beginFrame());
+    CHECK_FALSE(window->visible());
+
+    // This is the case notifications exist for: with popups pending the frame goes ahead,
+    // without the window itself counting as visible.
+    REQUIRE(window->beginFrame(true));
+    CHECK_FALSE(window->visible());
+    window->endFrame();
+    CHECK_FALSE(window->beginFrame());
+
+    ShowWindow(window->nativeHandle(), SW_SHOWNOACTIVATE);
+    REQUIRE(window->pumpMessages());
+    REQUIRE(window->beginFrame());
+    CHECK(window->visible());
+    window->endFrame();
+}
+
+TEST_CASE("AppWindow does not make its own window a popup") {
+    // A click-through main window could not be used at all.
+    const auto window = createTestWindow();
+    REQUIRE(window);
+    const HWND main = window->nativeHandle();
+    const LONG_PTR before = GetWindowLongPtrW(main, GWL_EXSTYLE);
+
+    REQUIRE(window->pumpMessages());
+    REQUIRE(window->beginFrame());
+    window->setPopup(ImGui::GetMainViewport()->ID, 1.0f, true);
+    window->endFrame();
+
+    CHECK(GetWindowLongPtrW(main, GWL_EXSTYLE) == before);
+}
+
 TEST_CASE("Closing the window ends the message loop and releases the handle") {
     const auto window = createTestWindow();
     REQUIRE(window);
