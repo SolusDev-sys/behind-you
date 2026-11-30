@@ -24,8 +24,13 @@ public:
     struct Impl;
 
     // width/height are at 100% scale and get scaled to the DPI of the monitor the window opens
-    // on. Returns nullptr (and logs the reason) if the window, device or ImGui setup fails.
-    static std::unique_ptr<AppWindow> create(const wchar_t* title, int width, int height);
+    // on; so do minWidth/minHeight, the least the user can resize it to (0: no limit). Returns
+    // nullptr (and logs the reason) if the window, device or ImGui setup fails.
+    //
+    // The window's icon is the executable's icon resource 1 (IDI_APP in resource.h), if it has
+    // one; otherwise Windows' default.
+    static std::unique_ptr<AppWindow> create(const wchar_t* title, int width, int height,
+                                             int minWidth = 0, int minHeight = 0);
 
     // Use create(); the key keeps construction private while allowing std::make_unique.
     AppWindow(PrivateKey, std::unique_ptr<Impl> impl);

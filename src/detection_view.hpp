@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <optional>
 #include <ostream>
 
 #include "camera_capture.hpp"
@@ -21,6 +22,9 @@ struct DetectionView {
     AlertEvent alert;
     std::uint64_t alertCount = 0;
     std::chrono::steady_clock::time_point alertUntil{};
+    // The last alert's popup: when it was shown, counted from the first frame that showed the
+    // people (see logPopupShown). Empty until a popup was shown.
+    std::optional<float> lastPopupMs;
 };
 
 // Takes over what the worker produced since the last call, and writes the console lines about
@@ -42,6 +46,9 @@ enum class DetectionStatus {
 
 DetectionStatus detectionStatus(const DetectionWorker* worker, CameraState camera);
 
+// "off", "stopped", "paused", "failing" or "running".
+const char* toString(DetectionStatus status);
+
 // The console lines for one alert: how long it took, then each person's score and box, which
 // make a false alert diagnosable without saving any image.
 void logAlert(std::ostream& out, const AlertEvent& alert);
@@ -51,6 +58,9 @@ void logAlert(std::ostream& out, const AlertEvent& alert);
 // target (CLAUDE.md) is measured from the appearance, which lies between those two.
 void logPopupShown(std::ostream& out, const AlertEvent& alert,
                    std::chrono::steady_clock::time_point shown);
+
+// How long after the alert was raised its popup was on screen at `shown`.
+float popupDelayMs(const AlertEvent& alert, std::chrono::steady_clock::time_point shown);
 
 // The line printed at exit. Nothing if detection never produced two results in a row.
 void printDetectionSummary(std::ostream& out, const DetectionStats& stats);

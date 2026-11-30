@@ -1,10 +1,14 @@
 #include "app_window.hpp"
 
+#include <cmath>
 #include <memory>
 
 #include <catch2/catch_test_macros.hpp>
 #include <imgui.h>
+#include <imgui_impl_win32.h>
 #include <windows.h>
+
+#include "ui_theme.hpp"
 
 using behind_you::AppWindow;
 
@@ -87,6 +91,62 @@ TEST_CASE("AppWindow draws nothing while minimized, unless popups are pending") 
     window->endFrame();
 }
 
+TEST_CASE("AppWindow cannot be resized below its minimum size, scaled to its DPI") {
+    constexpr int kMinWidth = 300;
+    constexpr int kMinHeight = 200;
+    const auto window =
+        AppWindow::create(L"behind-you test", 2 * kWidth, 2 * kHeight, kMinWidth, kMinHeight);
+    REQUIRE(window);
+    const HWND hwnd = window->nativeHandle();
+    const float scale = ImGui_ImplWin32_GetDpiScaleForHwnd(hwnd);
+
+    REQUIRE(SetWindowPos(hwnd, nullptr, 0, 0, 50, 50, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE));
+    RECT rect{};
+    REQUIRE(GetWindowRect(hwnd, &rect));
+    CHECK(rect.right - rect.left == std::lround(kMinWidth * scale));
+    CHECK(rect.bottom - rect.top == std::lround(kMinHeight * scale));
+}
+
+TEST_CASE("AppWindow opens centred in its monitor's work area, and no larger") {
+    // Regression: CW_USEDEFAULT cascaded the window, and the main window's bottom ended up
+    // below the screen.
+    MONITORINFO monitor{};
+    monitor.cbSize = sizeof(monitor);
+    RECT rect{};
+    {
+        const auto huge = AppWindow::create(L"behind-you test", 100000, 100000);
+        REQUIRE(huge);
+        const HWND hwnd = huge->nativeHandle();
+        REQUIRE(GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor));
+        REQUIRE(GetWindowRect(hwnd, &rect));
+        CHECK(rect.left >= monitor.rcWork.left);
+        CHECK(rect.top >= monitor.rcWork.top);
+        CHECK(rect.right <= monitor.rcWork.right);
+        CHECK(rect.bottom <= monitor.rcWork.bottom);
+    }
+
+    // Only one AppWindow may exist at a time.
+    const auto small = createTestWindow();
+    REQUIRE(small);
+    REQUIRE(GetWindowRect(small->nativeHandle(), &rect));
+    const LONG workCentreX = (monitor.rcWork.left + monitor.rcWork.right) / 2;
+    const LONG workCentreY = (monitor.rcWork.top + monitor.rcWork.bottom) / 2;
+    CHECK(std::abs((rect.left + rect.right) / 2 - workCentreX) <= 1);
+    CHECK(std::abs((rect.top + rect.bottom) / 2 - workCentreY) <= 1);
+}
+
+TEST_CASE("AppWindow without a minimum size can be made small") {
+    const auto window = createTestWindow();
+    REQUIRE(window);
+    const HWND hwnd = window->nativeHandle();
+    REQUIRE(
+        SetWindowPos(hwnd, nullptr, 0, 0, 200, 150, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE));
+    RECT rect{};
+    REQUIRE(GetWindowRect(hwnd, &rect));
+    CHECK(rect.right - rect.left == 200);
+    CHECK(rect.bottom - rect.top == 150);
+}
+
 TEST_CASE("AppWindow does not make its own window a popup") {
     // A click-through main window could not be used at all.
     const auto window = createTestWindow();
@@ -136,6 +196,7 @@ TEST_CASE("AppWindow rescales the UI when the window moves to a monitor with ano
     constexpr UINT kDpi = 192;  // 200%
     constexpr float kScale = 2.0f;
     ImGuiStyle expected;
+    behind_you::applyTheme(expected);
     expected.ScaleAllSizes(kScale);
 
     RECT suggested{100, 100, 100 + 2 * kWidth, 100 + 2 * kHeight};
@@ -152,6 +213,13 @@ TEST_CASE("AppWindow rescales the UI when the window moves to a monitor with ano
     CHECK(style.FontScaleDpi == kScale);
     CHECK(style.WindowPadding.x == expected.WindowPadding.x);
     CHECK(style.ItemSpacing.y == expected.ItemSpacing.y);
+    // The theme survives the rebuilt style: its sizes (scaled once) and its colours.
+    CHECK(style.FramePadding.x == expected.FramePadding.x);
+    const ImVec4& header = style.Colors[ImGuiCol_Header];
+    const ImVec4& themed = expected.Colors[ImGuiCol_Header];
+    CHECK(header.x == themed.x);
+    CHECK(header.y == themed.y);
+    CHECK(header.z == themed.z);
 
     RECT actual{};
     REQUIRE(GetWindowRect(hwnd, &actual));

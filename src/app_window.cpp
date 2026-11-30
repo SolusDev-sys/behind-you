@@ -18,6 +18,9 @@
 #include <windows.h>
 #include <wrl/client.h>
 
+#include "resource.h"
+#include "ui_theme.hpp"
+
 // imgui_impl_win32.h hides this declaration unless <windows.h> came first; declare it here.
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam,
                                                              LPARAM lParam);
@@ -29,7 +32,6 @@ namespace {
 using Microsoft::WRL::ComPtr;
 
 constexpr wchar_t kWindowClassName[] = L"behind-you-window";
-constexpr float kClearColor[4] = {0.08f, 0.08f, 0.10f, 1.0f};
 constexpr auto kOccludedSleep = std::chrono::milliseconds(10);
 
 // What Dear ImGui's viewport flags do not give a popup's window:
@@ -42,6 +44,14 @@ constexpr LONG_PTR kPopupStyles = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOAC
 
 static_assert(std::is_same_v<ImGuiID, unsigned int>, "AppWindow::setPopup takes an ImGuiID");
 
+// The size of the system's icons of that kind, so Windows picks that image from the .ico rather
+// than scaling another.
+HICON loadAppIcon(HINSTANCE instance, int widthMetric, int heightMetric) {
+    return static_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON,
+                                         GetSystemMetrics(widthMetric),
+                                         GetSystemMetrics(heightMetric), LR_SHARED));
+}
+
 class WindowClass {
 public:
     WindowClass(HINSTANCE instance, WNDPROC proc) : instance_(instance) {
@@ -51,6 +61,10 @@ public:
         wc.lpfnWndProc = proc;
         wc.hInstance = instance;
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        // Null where the executable has no icon (the tests): Windows' default icon then.
+        // LR_SHARED: Windows frees them.
+        wc.hIcon = loadAppIcon(instance, SM_CXICON, SM_CYICON);
+        wc.hIconSm = loadAppIcon(instance, SM_CXSMICON, SM_CYSMICON);
         wc.lpszClassName = kWindowClassName;
         atom_ = RegisterClassExW(&wc);
     }
@@ -120,9 +134,10 @@ public:
     // Must be called outside NewFrame()/Render().
     static void applyDpiScale(float dpiScale) {
         // Rebuilt from defaults because ScaleAllSizes multiplies: rescaling the current style
-        // would compound with every DPI change.
+        // would compound with every DPI change. The theme goes on before the scaling, as its
+        // sizes are at 100%.
         ImGuiStyle style;
-        ImGui::StyleColorsDark(&style);
+        applyTheme(style);
         style.ScaleAllSizes(dpiScale);
         style.FontScaleDpi = dpiScale;
         ImGui::GetStyle() = style;
@@ -153,6 +168,9 @@ struct AppWindow::Impl {
     UINT pendingHeight = 0;
     // Set by WM_DPICHANGED, applied at the start of the next frame; 0 when nothing is pending.
     float pendingDpiScale = 0.0f;
+    // The least size the window can be resized to, at 100% scale; 0 for no limit.
+    int minWidth = 0;
+    int minHeight = 0;
     // DXGI's word on the last present: covered, or the screen is locked.
     bool occluded = false;
     // Decided by beginFrame() for the frame it starts: occluded or minimized, so nothing of
@@ -230,6 +248,20 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                          rect->bottom - rect->top, SWP_NOZORDER | SWP_NOACTIVATE);
         }
         return 0;
+    case WM_GETMINMAXINFO:
+        // Also sent before WM_NCCREATE, while impl is still null: no limit then.
+        if (impl != nullptr && (impl->minWidth > 0 || impl->minHeight > 0)) {
+            const float scale = ImGui_ImplWin32_GetDpiScaleForHwnd(hwnd);
+            auto* info = reinterpret_cast<MINMAXINFO*>(lParam);
+            info->ptMinTrackSize.x = std::max(
+                info->ptMinTrackSize.x,
+                static_cast<LONG>(std::lround(static_cast<float>(impl->minWidth) * scale)));
+            info->ptMinTrackSize.y = std::max(
+                info->ptMinTrackSize.y,
+                static_cast<LONG>(std::lround(static_cast<float>(impl->minHeight) * scale)));
+            return 0;
+        }
+        break;
     case WM_SYSCOMMAND:
         // Alt would otherwise open the (nonexistent) window menu and swallow the next key.
         if ((wParam & 0xfff0) == SC_KEYMENU) {
@@ -298,6 +330,25 @@ void swapBuffersHook(ImGuiViewport* viewport, void* renderArg) {
     }
 }
 
+// Sizes the window and centres it in the work area of its monitor, no larger than that area.
+// CW_USEDEFAULT moves each new window down and right of the last, which on a 1080p screen at
+// 125% put the bottom ~170 px of the 1500x1000 main window under the taskbar.
+void placeInWorkArea(HWND hwnd, int width, int height) {
+    MONITORINFO monitor{};
+    monitor.cbSize = sizeof(monitor);
+    if (GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor) == FALSE) {
+        SetWindowPos(hwnd, nullptr, 0, 0, width, height,
+                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        return;
+    }
+    const RECT& work = monitor.rcWork;
+    const int fitWidth = std::min(width, static_cast<int>(work.right - work.left));
+    const int fitHeight = std::min(height, static_cast<int>(work.bottom - work.top));
+    SetWindowPos(hwnd, nullptr, work.left + (work.right - work.left - fitWidth) / 2,
+                 work.top + (work.bottom - work.top - fitHeight) / 2, fitWidth, fitHeight,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
 void installPopupHooks(AppWindow::Impl& impl) {
     ImGui::GetIO().UserData = &impl;
     ImGuiPlatformIO& platform = ImGui::GetPlatformIO();
@@ -309,12 +360,15 @@ void installPopupHooks(AppWindow::Impl& impl) {
 
 }  // namespace
 
-std::unique_ptr<AppWindow> AppWindow::create(const wchar_t* title, int width, int height) {
+std::unique_ptr<AppWindow> AppWindow::create(const wchar_t* title, int width, int height,
+                                             int minWidth, int minHeight) {
     // Per-monitor aware, so Windows sends WM_DPICHANGED instead of bitmap-stretching the window.
     ImGui_ImplWin32_EnableDpiAwareness();
 
     const HINSTANCE instance = GetModuleHandleW(nullptr);
     auto impl = std::make_unique<Impl>(instance);
+    impl->minWidth = minWidth;
+    impl->minHeight = minHeight;
     if (!impl->windowClass.valid()) {
         std::cerr << std::format("window: RegisterClassExW failed (error {})\n", GetLastError());
         return nullptr;
@@ -330,10 +384,8 @@ std::unique_ptr<AppWindow> AppWindow::create(const wchar_t* title, int width, in
 
     // Only now is the monitor known: CW_USEDEFAULT may have placed the window on any of them.
     const float dpiScale = ImGui_ImplWin32_GetDpiScaleForHwnd(impl->hwnd.get());
-    SetWindowPos(impl->hwnd.get(), nullptr, 0, 0,
-                 static_cast<int>(static_cast<float>(width) * dpiScale),
-                 static_cast<int>(static_cast<float>(height) * dpiScale),
-                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    placeInWorkArea(impl->hwnd.get(), static_cast<int>(static_cast<float>(width) * dpiScale),
+                    static_cast<int>(static_cast<float>(height) * dpiScale));
 
     DXGI_SWAP_CHAIN_DESC sd{};
     sd.BufferCount = 2;
@@ -442,7 +494,9 @@ void AppWindow::endFrame() {
         ID3D11RenderTargetView* const target = impl.renderTarget.Get();
         impl.context->OMSetRenderTargets(1, &target, nullptr);
         if (target != nullptr) {
-            impl.context->ClearRenderTargetView(target, kClearColor);
+            const ImVec4& background = theme::kBackground;
+            const float clear[4] = {background.x, background.y, background.z, background.w};
+            impl.context->ClearRenderTargetView(target, clear);
         }
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
     }

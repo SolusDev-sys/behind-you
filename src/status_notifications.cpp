@@ -17,81 +17,107 @@ std::string_view pausedText(DetectionStatus detection) {
                      : "The preview is paused until it returns.";
 }
 
-}  // namespace
-
-void addAlertNotification(NotificationStack& stack, const AlertEvent& alert,
-                          std::chrono::steady_clock::time_point now) {
-    // Once per alert, so this is not a per-frame path; a stack buffer all the same, as the
-    // text goes into the notification's fixed buffer anyway.
-    std::array<char, 48> text{};
-    const auto formatted = std::format_to_n(text.data(), text.size() - 1, "{} people in view",
-                                            alert.result.people.size());
-    stack.add(NotificationKind::Alert, "Someone is behind you",
-              std::string_view(text.data(), formatted.out), now);
+// A notification and its log row. The row is one line in a table, so it gets its own, shorter
+// text rather than the notification's two.
+void notify(EventSinks sinks, const EventTime& when, NotificationKind kind,
+            std::string_view title, std::string_view text, std::string_view logText) {
+    sinks.notifications.add(kind, title, text, when.steady);
+    sinks.log.add(kind, logText, when.wall);
 }
 
-void StatusWatcher::update(CameraState camera, DetectionStatus detection,
-                           std::chrono::steady_clock::time_point now,
-                           NotificationStack& stack) {
+}  // namespace
+
+void reportAlert(const AlertEvent& alert, const EventTime& when, EventSinks sinks) {
+    // Once per alert, so this is not a per-frame path; stack buffers all the same, as the text
+    // goes into fixed buffers anyway.
+    const std::size_t people = alert.result.people.size();
+    std::array<char, 48> text{};
+    const auto formatted =
+        std::format_to_n(text.data(), text.size() - 1, "{} people in view", people);
+    std::array<char, 48> row{};
+    const auto rowFormatted =
+        std::format_to_n(row.data(), row.size() - 1, "Someone is behind you ({} people)", people);
+    notify(sinks, when, NotificationKind::Alert, "Someone is behind you",
+           std::string_view(text.data(), formatted.out),
+           std::string_view(row.data(), rowFormatted.out));
+}
+
+void StatusWatcher::update(CameraState camera, DetectionStatus detection, const EventTime& now,
+                           EventSinks sinks) {
     if (camera_ != camera) {
         switch (camera) {
         case CameraState::Opening:
             break;
         case CameraState::Running:
-            // Only worth saying after a "lost" or "not available": the first frames of a
-            // normal start are not news.
+            // Only worth a notification after a "lost" or "not available": the first frames
+            // of a normal start are not news. The log says so either way.
             if (camera_ == CameraState::Retrying || camera_ == CameraState::Failed) {
                 if (cameraEverRan_) {
-                    stack.add(NotificationKind::Info, "Camera reconnected",
-                              "Frames are arriving again.", now);
+                    notify(sinks, now, NotificationKind::Info, "Camera reconnected",
+                           "Frames are arriving again.", "Camera reconnected");
                 } else {
-                    stack.add(NotificationKind::Info, "Camera connected",
-                              "Frames are arriving.", now);
+                    notify(sinks, now, NotificationKind::Info, "Camera connected",
+                           "Frames are arriving.", "Camera connected");
                 }
+            } else {
+                sinks.log.add(NotificationKind::Info, "Camera connected", now.wall);
             }
             cameraEverRan_ = true;
             break;
-        case CameraState::Retrying:
-            stack.add(NotificationKind::Warning,
-                      cameraEverRan_ ? "Camera lost" : "Camera not available",
-                      pausedText(detection), now);
+        case CameraState::Retrying: {
+            const std::string_view title = cameraEverRan_ ? "Camera lost" : "Camera not available";
+            notify(sinks, now, NotificationKind::Warning, title, pausedText(detection), title);
             break;
+        }
         case CameraState::Failed:
-            stack.add(NotificationKind::Warning, "Camera stopped",
-                      "An error ended capture. See the console.", now);
+            notify(sinks, now, NotificationKind::Warning, "Camera stopped",
+                   "An error ended capture. See the console.", "Camera stopped after an error");
             break;
         }
         camera_ = camera;
     }
 
+    // Off is the state from the start (no model): no news worth a notification, but the log
+    // says why nothing will ever be detected.
+    if (detection == DetectionStatus::Off && !detectionOffLogged_) {
+        detectionOffLogged_ = true;
+        sinks.log.add(NotificationKind::Warning, "Detection off: model not loaded", now.wall);
+    }
+    if (detection == DetectionStatus::Running && !detectionEverRan_) {
+        detectionEverRan_ = true;
+        sinks.log.add(NotificationKind::Info, "Detection started", now.wall);
+    }
     // Stopped is final, so this fires at most once.
     if (detection == DetectionStatus::Stopped && !detectionStopped_) {
         detectionStopped_ = true;
-        stack.add(NotificationKind::Warning, "Detection stopped",
-                  "An error ended detection. See the console.", now);
+        notify(sinks, now, NotificationKind::Warning, "Detection stopped",
+               "An error ended detection. See the console.", "Detection stopped after an error");
     }
 }
 
-void NotificationDemo::update(std::chrono::steady_clock::time_point now,
-                              NotificationStack& stack) {
+void NotificationDemo::update(const EventTime& now, EventSinks sinks) {
     struct Sample {
         NotificationKind kind;
         std::string_view title;
         std::string_view text;
+        std::string_view logText;
     };
     static constexpr std::array<Sample, 3> kSamples = {{
-        {NotificationKind::Info, "Camera reconnected", "Frames are arriving again."},
-        {NotificationKind::Warning, "Camera lost", "Detection is paused until it returns."},
-        {NotificationKind::Alert, "Someone is behind you", "2 people in view"},
+        {NotificationKind::Info, "Camera reconnected", "Frames are arriving again.",
+         "Camera reconnected (demo)"},
+        {NotificationKind::Warning, "Camera lost", "Detection is paused until it returns.",
+         "Camera lost (demo)"},
+        {NotificationKind::Alert, "Someone is behind you", "2 people in view",
+         "Someone is behind you (demo, 2 people)"},
     }};
 
     if (!start_) {
-        start_ = now;
+        start_ = now.steady;
     }
     if (shown_ < static_cast<int>(kSamples.size()) &&
-        now - *start_ >= (shown_ + 1) * kInterval) {
+        now.steady - *start_ >= (shown_ + 1) * kInterval) {
         const Sample& sample = kSamples[static_cast<std::size_t>(shown_)];
-        stack.add(sample.kind, sample.title, sample.text, now);
+        notify(sinks, now, sample.kind, sample.title, sample.text, sample.logText);
         ++shown_;
     }
 }

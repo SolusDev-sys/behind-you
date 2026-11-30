@@ -19,16 +19,18 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
-#include <imgui.h>
 #include <opencv2/core.hpp>
 #include <windows.h>
 
 #include "app_window.hpp"
+#include "camera_capture.hpp"
 #include "detection_fakes.hpp"
 #include "detection_view.hpp"
 #include "detection_worker.hpp"
+#include "event_log.hpp"
 #include "frame_slot.hpp"
 #include "frame_texture.hpp"
+#include "main_view.hpp"
 #include "notification_stack.hpp"
 #include "notification_view.hpp"
 #include "presence_tracker.hpp"
@@ -42,7 +44,8 @@ TEST_CASE("Time from an alert to its notification being presented", "[.][benchma
     constexpr std::size_t kAlerts = 30;
     const bool minimized = GENERATE(false, true);
 
-    const auto window = AppWindow::create(L"behind-you benchmark", 1000, 720);
+    // The app's size (main.cpp).
+    const auto window = AppWindow::create(L"behind-you benchmark", 1200, 800, 800, 520);
     REQUIRE(window);
     if (minimized) {
         ShowWindow(window->nativeHandle(), SW_SHOWMINNOACTIVE);
@@ -84,6 +87,9 @@ TEST_CASE("Time from an alert to its notification being presented", "[.][benchma
     cv::Mat frame;
     std::uint64_t frameSequence = 0;
     std::ostringstream log;
+    EventLog eventLog;
+    MainView mainView;
+    const auto start = Clock::now();
 
     std::vector<double> delaysMs;
     std::size_t alertsWhileHidden = 0;
@@ -92,21 +98,27 @@ TEST_CASE("Time from an alert to its notification being presented", "[.][benchma
         const auto now = Clock::now();
         const bool alerted = pollDetection(detection, now, log);
         if (alerted) {
-            addAlertNotification(stack, detection.alert, now);
+            reportAlert(detection.alert, {now, std::chrono::system_clock::now()},
+                        {stack, eventLog});
         }
         stack.expire(now);
         if (!window->beginFrame(view.wantsFrame(stack))) {
             continue;
         }
         if (window->visible()) {
-            // The preview's share of a frame, as in the app.
-            if (slot.copyLatest(frame, frameSequence)) {
+            // The main window's share of a frame, as in the app.
+            if (mainView.previewShown() && slot.copyLatest(frame, frameSequence)) {
                 texture.update(window->device(), window->context(), frame);
             }
-            if (ImGui::Begin("Camera") && texture.valid()) {
-                ImGui::Image(texture.imTextureId(), ImVec2(640.0f, 360.0f));
-            }
-            ImGui::End();
+            MainViewInputs inputs;
+            inputs.cameraState = CameraState::Running;
+            inputs.cameraFps = 30.0f;
+            inputs.texture = &texture;
+            inputs.detection = &detection;
+            inputs.now = now;
+            inputs.wallNow = std::chrono::system_clock::now();
+            inputs.startedAt = start;
+            mainView.draw(inputs, eventLog);
         }
         view.draw(stack, now, *window);
         window->endFrame();

@@ -2,12 +2,16 @@
 
 Watches your laptop webcam and shows a small popup in the corner of the screen when someone appears behind you.
 
-Status: early development. The app shows a live webcam preview with detected people boxed. When
-a second person stays in view it shows a notification in the bottom-right corner of the primary
-screen, also while the app is minimized or behind other windows, and an ALERT line in the
-preview. Notifications stack (at most three), vanish after about five seconds, let clicks
-through and never take the keyboard. A lost or reconnected camera and a detection error are
-reported the same way.
+Status: early development. The main window has a toolbar (camera status, a Statistics button
+that opens a window with rates, inference times, alert count and uptime, and the current camera
+and detection rates) above two panes side by side, resizable with the splitter between them:
+the live webcam preview with detected people boxed, and a log of what happened (alerts, the
+camera and detection starting, stopping or coming back), with Clear and Auto-scroll. When a
+second person stays in view the app shows a notification in the bottom-right corner of the
+primary screen, also while the app is minimized or behind other windows, a red banner over the
+preview and a log row. Notifications stack (at most three), vanish after about five seconds,
+let clicks through and never take the keyboard. A lost or reconnected camera and a detection
+error are reported the same way.
 
 ## Build (Windows)
 
@@ -33,7 +37,8 @@ Requirements: Visual Studio 2026 with the C++ workload (includes vcpkg), CMake â
    detection off. Diagnostics (camera errors, versions, alerts) go to the console.
 
    `--demo-notifications` raises one notification of each kind at start-up, a second apart, to
-   see them stack and vanish without a second person in view.
+   see them stack and vanish without a second person in view. Each also gets a log row, marked
+   "(demo)".
 
    The camera opens at 1280Ã—720. Media Foundation hardware transforms are off by default: on the
    target laptop (Intel UHD 630) they slowed camera startup from ~2.0 s to ~6.0 s to the first

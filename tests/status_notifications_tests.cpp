@@ -1,7 +1,10 @@
 #include "status_notifications.hpp"
 
 #include <chrono>
+#include <cstddef>
+#include <string>
 #include <string_view>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -9,23 +12,34 @@
 #include "camera_capture.hpp"
 #include "detection_view.hpp"
 #include "detection_worker.hpp"
+#include "event_log.hpp"
 #include "notification_stack.hpp"
 
-using behind_you::addAlertNotification;
 using behind_you::AlertEvent;
 using behind_you::CameraState;
 using behind_you::Detection;
 using behind_you::DetectionStatus;
+using behind_you::EventLog;
+using behind_you::EventSinks;
+using behind_you::EventTime;
 using behind_you::Notification;
 using behind_you::NotificationKind;
 using behind_you::NotificationStack;
+using behind_you::reportAlert;
 using behind_you::StatusWatcher;
+using Rows = std::vector<std::string>;
 
 namespace {
 
 using TimePoint = NotificationStack::Clock::time_point;
 
 constexpr TimePoint kNow = TimePoint{} + std::chrono::seconds(100);
+const EventLog::WallClock::time_point kWall =
+    EventLog::WallClock::time_point{} + std::chrono::hours(24 * 365 * 50);
+
+EventTime at(TimePoint steady) {
+    return {steady, kWall};
+}
 
 std::string_view title(const Notification& notification) {
     return notification.title.data();
@@ -35,25 +49,36 @@ std::string_view text(const Notification& notification) {
     return notification.text.data();
 }
 
+// The log's texts, oldest first.
+Rows rows(const EventLog& log) {
+    Rows texts;
+    for (std::size_t i = 0; i < log.size(); ++i) {
+        texts.emplace_back(log.at(i).text.data());
+    }
+    return texts;
+}
+
 // A watcher fed one state at a time, with detection running unless said otherwise.
 struct Watch {
     StatusWatcher watcher;
     NotificationStack stack;
+    EventLog log;
 
     void camera(CameraState state, DetectionStatus detection = DetectionStatus::Running) {
-        watcher.update(state, detection, kNow, stack);
+        watcher.update(state, detection, at(kNow), {stack, log});
     }
     const Notification& last() const { return stack.items().back(); }
 };
 
 }  // namespace
 
-TEST_CASE("addAlertNotification says someone is behind the user and how many are in view") {
+TEST_CASE("reportAlert says someone is behind the user and how many are in view") {
     NotificationStack stack;
+    EventLog log;
     AlertEvent alert;
     alert.result.people.assign(3, Detection{});
 
-    addAlertNotification(stack, alert, kNow);
+    reportAlert(alert, at(kNow), {stack, log});
 
     REQUIRE(stack.items().size() == 1);
     const Notification& shown = stack.items()[0];
@@ -61,21 +86,74 @@ TEST_CASE("addAlertNotification says someone is behind the user and how many are
     CHECK(title(shown) == "Someone is behind you");
     CHECK(text(shown) == "3 people in view");
     CHECK(shown.shownAt == kNow);
+
+    REQUIRE(log.size() == 1);
+    CHECK(log.at(0).kind == NotificationKind::Alert);
+    CHECK(rows(log) == Rows{"Someone is behind you (3 people)"});
 }
 
-TEST_CASE("StatusWatcher says nothing about a normal start") {
+TEST_CASE("StatusWatcher raises no notification for a normal start, and logs it once") {
     Watch watch;
     watch.camera(CameraState::Opening, DetectionStatus::Paused);
     watch.camera(CameraState::Opening, DetectionStatus::Paused);
+    CHECK(watch.log.empty());
+
     watch.camera(CameraState::Running);
     watch.camera(CameraState::Running);
     CHECK(watch.stack.empty());
+    CHECK(rows(watch.log) == Rows{"Camera connected", "Detection started"});
+    CHECK(watch.log.at(0).kind == NotificationKind::Info);
+    CHECK(watch.log.at(1).kind == NotificationKind::Info);
 }
 
 TEST_CASE("StatusWatcher says nothing when the camera is already running at the first look") {
     Watch watch;
     watch.camera(CameraState::Running);
     CHECK(watch.stack.empty());
+    CHECK(rows(watch.log) == Rows{"Camera connected", "Detection started"});
+}
+
+TEST_CASE("StatusWatcher logs every notification it raises, in one line each") {
+    Watch watch;
+    watch.camera(CameraState::Opening, DetectionStatus::Paused);
+    watch.camera(CameraState::Retrying, DetectionStatus::Paused);
+    watch.camera(CameraState::Running);
+    watch.camera(CameraState::Retrying, DetectionStatus::Paused);
+    watch.camera(CameraState::Running);
+    watch.camera(CameraState::Running, DetectionStatus::Stopped);
+    watch.camera(CameraState::Failed, DetectionStatus::Stopped);
+
+    CHECK(watch.stack.items().size() == 3);  // the stack keeps the newest three
+    CHECK(rows(watch.log) == Rows{"Camera not available", "Camera connected", "Detection started",
+                                  "Camera lost", "Camera reconnected",
+                                  "Detection stopped after an error",
+                                  "Camera stopped after an error"});
+    CHECK(watch.log.at(0).kind == NotificationKind::Warning);
+    CHECK(watch.log.at(1).kind == NotificationKind::Info);
+    CHECK(watch.log.at(6).kind == NotificationKind::Warning);
+}
+
+TEST_CASE("StatusWatcher logs detection that is off once, without a notification") {
+    Watch watch;
+    watch.camera(CameraState::Opening, DetectionStatus::Off);
+    watch.camera(CameraState::Running, DetectionStatus::Off);
+    watch.camera(CameraState::Running, DetectionStatus::Off);
+
+    CHECK(watch.stack.empty());
+    CHECK(rows(watch.log) == Rows{"Detection off: model not loaded", "Camera connected"});
+    CHECK(watch.log.at(0).kind == NotificationKind::Warning);
+}
+
+TEST_CASE("StatusWatcher logs that detection started once, not after every pause") {
+    Watch watch;
+    watch.camera(CameraState::Running);
+    watch.camera(CameraState::Retrying, DetectionStatus::Paused);
+    watch.camera(CameraState::Running);
+    watch.camera(CameraState::Running, DetectionStatus::Failing);
+    watch.camera(CameraState::Running);
+
+    CHECK(rows(watch.log) ==
+          Rows{"Camera connected", "Detection started", "Camera lost", "Camera reconnected"});
 }
 
 TEST_CASE("StatusWatcher reports a lost camera once, and its return") {
@@ -200,24 +278,26 @@ TEST_CASE("NotificationDemo raises one notification of each kind, a second apart
     using std::chrono::milliseconds;
     NotificationDemo demo;
     NotificationStack stack;
+    EventLog log;
+    const EventSinks sinks{stack, log};
 
     // The first call only starts the clock.
-    demo.update(kNow, stack);
-    demo.update(kNow + milliseconds(999), stack);
+    demo.update(at(kNow), sinks);
+    demo.update(at(kNow + milliseconds(999)), sinks);
     CHECK(stack.empty());
 
-    demo.update(kNow + milliseconds(1000), stack);
+    demo.update(at(kNow + milliseconds(1000)), sinks);
     REQUIRE(stack.items().size() == 1);
     CHECK(stack.items()[0].kind == NotificationKind::Info);
     CHECK(stack.items()[0].shownAt == kNow + milliseconds(1000));
 
-    demo.update(kNow + milliseconds(1999), stack);
+    demo.update(at(kNow + milliseconds(1999)), sinks);
     CHECK(stack.items().size() == 1);
-    demo.update(kNow + milliseconds(2000), stack);
+    demo.update(at(kNow + milliseconds(2000)), sinks);
     REQUIRE(stack.items().size() == 2);
     CHECK(stack.items()[1].kind == NotificationKind::Warning);
 
-    demo.update(kNow + milliseconds(3000), stack);
+    demo.update(at(kNow + milliseconds(3000)), sinks);
     REQUIRE(stack.items().size() == 3);
     CHECK(stack.items()[2].kind == NotificationKind::Alert);
     CHECK(title(stack.items()[2]) == "Someone is behind you");
@@ -228,7 +308,12 @@ TEST_CASE("NotificationDemo raises one notification of each kind, a second apart
 
     // And that is all of them.
     for (int second = 4; second < 20; ++second) {
-        demo.update(kNow + second * milliseconds(1000), stack);
+        demo.update(at(kNow + second * milliseconds(1000)), sinks);
     }
     CHECK(stack.items().size() == 3);
+
+    // Each has its log row, marked as a demo: the log outlives the notifications, and a row
+    // saying someone was behind the user must not be mistaken for a real one.
+    CHECK(rows(log) == Rows{"Camera reconnected (demo)", "Camera lost (demo)",
+                            "Someone is behind you (demo, 2 people)"});
 }

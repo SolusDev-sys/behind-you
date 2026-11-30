@@ -28,6 +28,7 @@ using behind_you::kAlertDisplay;
 using behind_you::logAlert;
 using behind_you::logPopupShown;
 using behind_you::pollDetection;
+using behind_you::popupDelayMs;
 using behind_you::printDetectionSummary;
 using behind_you::test::eventually;
 using behind_you::test::publishAndWait;
@@ -123,6 +124,13 @@ TEST_CASE("logPopupShown leaves out the last unseen frame when there was none") 
     CHECK(out.str() ==
           "popup: shown 7 ms after the alert; 107 ms after taking the first frame that showed "
           "them\n");
+}
+
+TEST_CASE("popupDelayMs counts from the alert being raised") {
+    AlertEvent alert;
+    alert.raisedAt = TimePoint{} + std::chrono::seconds(50);
+    CHECK(popupDelayMs(alert, alert.raisedAt + std::chrono::microseconds(23500)) == 23.5f);
+    CHECK(popupDelayMs(alert, alert.raisedAt) == 0.0f);
 }
 
 TEST_CASE("pollDetection does nothing without a worker") {

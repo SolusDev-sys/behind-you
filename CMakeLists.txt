@@ -38,19 +38,25 @@ add_library(behind-you-core STATIC
     src/app_window.cpp
     src/camera_capture.cpp
     src/camera_recovery.cpp
+    src/clock_text.cpp
     src/detection_view.cpp
     src/detection_worker.cpp
     src/diagnostics.cpp
+    src/event_log.cpp
     src/failure_log.cpp
     src/frame_texture.cpp
     src/image_layout.cpp
     src/inference_pacer.cpp
+    src/main_layout.cpp
+    src/main_view.cpp
     src/notification_stack.cpp
     src/notification_view.cpp
     src/rate_meter.cpp
     src/person_detector.cpp
     src/presence_tracker.cpp
     src/status_notifications.cpp
+    src/status_text.cpp
+    src/ui_theme.cpp
     src/yolo_postprocess.cpp
 )
 target_include_directories(behind-you-core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -62,7 +68,7 @@ target_link_libraries(behind-you-core PUBLIC
 )
 behind_you_set_warnings(behind-you-core)
 
-add_executable(behind-you src/main.cpp)
+add_executable(behind-you src/main.cpp src/behind_you.rc)
 target_link_libraries(behind-you PRIVATE behind-you-core)
 behind_you_set_warnings(behind-you)
 

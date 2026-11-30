@@ -33,6 +33,22 @@ DetectionStatus detectionStatus(const DetectionWorker* worker, CameraState camer
     return worker->failing() ? DetectionStatus::Failing : DetectionStatus::Running;
 }
 
+const char* toString(DetectionStatus status) {
+    switch (status) {
+    case DetectionStatus::Off:
+        return "off";
+    case DetectionStatus::Stopped:
+        return "stopped";
+    case DetectionStatus::Paused:
+        return "paused";
+    case DetectionStatus::Failing:
+        return "failing";
+    case DetectionStatus::Running:
+        return "running";
+    }
+    return "unknown";
+}
+
 void logAlert(std::ostream& out, const AlertEvent& alert) {
     // Both times, because the popup target is measured from the person appearing, which
     // happened somewhere between those two frames.
@@ -50,8 +66,7 @@ void logAlert(std::ostream& out, const AlertEvent& alert) {
 
 void logPopupShown(std::ostream& out, const AlertEvent& alert,
                    std::chrono::steady_clock::time_point shown) {
-    const float sinceAlertMs =
-        std::chrono::duration<float, std::milli>(shown - alert.raisedAt).count();
+    const float sinceAlertMs = popupDelayMs(alert, shown);
     out << std::format("popup: shown {:.0f} ms after the alert; {:.0f} ms after taking the first "
                        "frame that showed them",
                        sinceAlertMs, alert.sinceFirstSeenMs + sinceAlertMs);
@@ -60,6 +75,10 @@ void logPopupShown(std::ostream& out, const AlertEvent& alert,
                            *alert.sinceLastUnseenMs + sinceAlertMs);
     }
     out << '\n';
+}
+
+float popupDelayMs(const AlertEvent& alert, std::chrono::steady_clock::time_point shown) {
+    return std::chrono::duration<float, std::milli>(shown - alert.raisedAt).count();
 }
 
 void printDetectionSummary(std::ostream& out, const DetectionStats& stats) {
