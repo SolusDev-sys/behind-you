@@ -18,7 +18,7 @@ namespace behind_you {
 struct MainViewInputs {
     CameraState cameraState = CameraState::Opening;
     float cameraFps = 0.0f;
-    int cameraIndex = 0;                       // shown as "CAM 01" for device 0
+    int cameraIndex = 0;                       // shown as is, as the console logs it
     const FrameTexture* texture = nullptr;     // the newest frame; may not hold one yet
     const DetectionView* detection = nullptr;  // its worker is null when detection is off
     std::chrono::steady_clock::time_point now{};

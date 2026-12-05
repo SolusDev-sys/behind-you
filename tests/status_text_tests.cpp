@@ -15,6 +15,7 @@ using behind_you::CameraState;
 using behind_you::cameraStatus;
 using behind_you::DetectionStatus;
 using behind_you::detectionNotice;
+using behind_you::formatCameraLabel;
 using behind_you::formatStatsText;
 using behind_you::StatusText;
 using behind_you::StatusTone;
@@ -63,6 +64,14 @@ TEST_CASE("formatStatsText cuts what does not fit and still ends it") {
               .empty());
 }
 
+TEST_CASE("formatCameraLabel numbers the camera as the console does, from 0") {
+    std::array<char, 32> out{};
+    const std::string_view text = formatCameraLabel(out, 0, 1280, 720);
+    CHECK(text == "CAM 00  1280x720");
+    CHECK(std::string_view(out.data()) == text);
+    CHECK(formatCameraLabel(out, 1, 640, 480) == "CAM 01  640x480");
+}
+
 TEST_CASE("detectionNotice explains why there are no boxes, and is empty while running") {
     std::array<char, 96> out{};
     StatusText notice = detectionNotice(out, DetectionStatus::Running, CameraState::Running);
@@ -91,6 +100,7 @@ TEST_CASE("The status texts do not allocate") {
     formatStatsText(out, CameraState::Running, 30.0f, DetectionStatus::Running, 19.0f, 48.0f);
     formatStatsText(out, CameraState::Opening, 0.0f, DetectionStatus::Paused, 0.0f, 0.0f);
     detectionNotice(out, DetectionStatus::Paused, CameraState::Opening);
+    formatCameraLabel(out, 0, 1280, 720);
     const std::uint64_t count = allocations.count();
     CHECK(count == 0);
 }

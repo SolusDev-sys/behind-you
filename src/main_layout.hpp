@@ -1,5 +1,8 @@
 #pragma once
 
+#include <array>
+#include <optional>
+
 #include "image_layout.hpp"
 
 namespace behind_you {
@@ -7,13 +10,13 @@ namespace behind_you {
 // Sizes at 100% scale, in pixels.
 struct MainLayoutMetrics {
     float margin = 16.0f;    // around the two panes
-    float splitter = 6.0f;   // between them: the strip that is dragged to resize them
+    float splitter = 7.0f;   // between them: the strip that is dragged to resize them
     float minCameraWidth = 320.0f;
     float minLogWidth = 240.0f;
 };
 
 // The share of the panes' width the camera pane starts with, as in the design.
-inline constexpr float kDefaultSplit = 0.62f;
+inline constexpr float kDefaultSplit = 0.7f;
 
 // The main window's areas, in the coordinates of the work area they were laid out in.
 struct MainLayout {
@@ -40,5 +43,10 @@ MainLayout computeMainLayout(const ImageRect& work, float toolbarHeight, float s
 // minimum width.
 float dragSplit(float split, float dx, const ImageRect& work, float dpiScale,
                 const MainLayoutMetrics& metrics = {});
+
+// The grip drawn on the splitter so that it can be seen to be draggable: three dots in a
+// column, centred on it, in whole pixels so that they are drawn sharp. None where the splitter
+// is too small to hold them or the scale is not positive.
+std::optional<std::array<ImageRect, 3>> splitterGrip(const ImageRect& splitter, float dpiScale);
 
 }  // namespace behind_you

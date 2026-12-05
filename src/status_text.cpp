@@ -72,6 +72,12 @@ std::string_view formatStatsText(std::span<char> out, CameraState camera, float 
     return writer.finish();
 }
 
+std::string_view formatCameraLabel(std::span<char> out, int cameraIndex, int width, int height) {
+    Writer writer(out);
+    writer.append("CAM {:02}  {}x{}", cameraIndex, width, height);
+    return writer.finish();
+}
+
 StatusText detectionNotice(std::span<char> out, DetectionStatus detection, CameraState camera) {
     Writer writer(out);
     StatusTone tone = StatusTone::Neutral;

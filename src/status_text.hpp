@@ -27,6 +27,11 @@ std::string_view formatStatsText(std::span<char> out, CameraState camera, float 
                                  DetectionStatus detection, float detectionFps,
                                  float inferenceMs);
 
+// The preview's camera badge: "CAM 00  1280x720". The index is the OpenCV device index as it
+// is, so that it matches the number the console logs ("camera: device 0 ..."). Written into
+// `out` as formatStatsText does.
+std::string_view formatCameraLabel(std::span<char> out, int cameraIndex, int width, int height);
+
 // Why there are no detection boxes on the preview, for a badge over it: "Detection paused:
 // camera Retrying", ... Written into `out` as formatStatsText does. Empty text while detection
 // is Running, which needs no badge.

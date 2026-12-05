@@ -130,11 +130,9 @@ void drawPreview(const MainViewInputs& in, DetectionStatus detection, float scal
     const ImU32 overlay = toU32(theme::kOverlay);
     const ImU32 white = IM_COL32(255, 255, 255, 255);
 
-    char camera[32];
-    const auto cameraEnd = std::format_to_n(camera, sizeof(camera), "CAM {:02}  {}x{}",
-                                            in.cameraIndex + 1, texture->width(),
-                                            texture->height());
-    const Label cameraLabel{std::string_view(camera, cameraEnd.out), padding};
+    std::array<char, 32> camera{};
+    const Label cameraLabel{
+        formatCameraLabel(camera, in.cameraIndex, texture->width(), texture->height()), padding};
     cameraLabel.draw(list, ImVec2(imageMin.x + margin, imageMin.y + margin), overlay, white);
 
     std::array<char, 32> clock{};
@@ -342,12 +340,23 @@ void MainView::drawSplitter(const ImageRect& splitter, const ImageRect& work, fl
     ImGui::SetCursorScreenPos(ImVec2(splitter.x, splitter.y));
     ImGui::InvisibleButton("##splitter", ImVec2(splitter.width, splitter.height));
     const bool active = ImGui::IsItemActive();
-    if (active || ImGui::IsItemHovered()) {
+    const bool lit = active || ImGui::IsItemHovered();
+    ImDrawList* list = ImGui::GetWindowDrawList();
+    if (lit) {
         ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
-        ImGui::GetWindowDrawList()->AddRectFilled(
-            ImVec2(splitter.x, splitter.y),
-            ImVec2(splitter.x + splitter.width, splitter.y + splitter.height),
-            toU32(theme::kSplitterHover));
+        list->AddRectFilled(ImVec2(splitter.x, splitter.y),
+                            ImVec2(splitter.x + splitter.width, splitter.y + splitter.height),
+                            toU32(theme::kSplitterHover));
+    }
+    // Always drawn, so that the splitter can be found before it is hovered; in the text colour
+    // while lit, as the grey has too little contrast on the hover colour.
+    if (const auto grip = splitterGrip(splitter, scale)) {
+        const ImU32 color = lit ? ImGui::GetColorU32(ImGuiCol_Text) : toU32(theme::kSplitterGrip);
+        for (const ImageRect& dot : *grip) {
+            list->AddRectFilled(ImVec2(dot.x, dot.y),
+                                ImVec2(dot.x + dot.width, dot.y + dot.height), color,
+                                dot.width * 0.5f);
+        }
     }
     const float dx = ImGui::GetIO().MouseDelta.x;
     if (active && dx != 0.0f) {

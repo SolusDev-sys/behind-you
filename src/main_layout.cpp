@@ -2,10 +2,15 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 
 namespace behind_you {
 
 namespace {
+
+// The splitter's grip, at 100% scale, in pixels.
+constexpr float kGripDot = 2.0f;  // a dot's side
+constexpr float kGripGap = 3.0f;  // between two dots
 
 // The metrics at `dpiScale`, in whole pixels.
 MainLayoutMetrics scaled(const MainLayoutMetrics& metrics, float dpiScale) {
@@ -70,6 +75,25 @@ float dragSplit(float split, float dx, const ImageRect& work, float dpiScale,
     // otherwise have to be dragged back that far before the pane moved at all.
     const float camera = clampCameraWidth(shared * std::clamp(split, 0.0f, 1.0f), shared, px);
     return clampCameraWidth(camera + dx, shared, px) / shared;
+}
+
+std::optional<std::array<ImageRect, 3>> splitterGrip(const ImageRect& splitter, float dpiScale) {
+    if (dpiScale <= 0.0f) {
+        return std::nullopt;
+    }
+    const float dot = std::max(1.0f, std::round(kGripDot * dpiScale));
+    const float gap = std::round(kGripGap * dpiScale);
+    const float length = 3.0f * dot + 2.0f * gap;
+    if (dot > splitter.width || length > splitter.height) {
+        return std::nullopt;
+    }
+    const float x = splitter.x + std::round((splitter.width - dot) * 0.5f);
+    const float top = splitter.y + std::round((splitter.height - length) * 0.5f);
+    std::array<ImageRect, 3> dots;
+    for (std::size_t i = 0; i < dots.size(); ++i) {
+        dots[i] = {x, top + static_cast<float>(i) * (dot + gap), dot, dot};
+    }
+    return dots;
 }
 
 }  // namespace behind_you

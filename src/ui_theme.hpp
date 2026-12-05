@@ -27,6 +27,7 @@ inline const ImVec4 kPerson(0.31f, 0.86f, 0.39f, 1.0f);       // detection boxes
 inline const ImVec4 kOnPerson(0.04f, 0.04f, 0.04f, 1.0f);     // text on a box's label
 inline const ImVec4 kAlertBanner(0.78f, 0.16f, 0.16f, 0.92f);
 inline const ImVec4 kSplitterHover(0.26f, 0.42f, 0.66f, 1.0f);
+inline const ImVec4 kSplitterGrip(0.40f, 0.40f, 0.42f, 1.0f);  // its dots, while not hovered
 
 }  // namespace theme
 
