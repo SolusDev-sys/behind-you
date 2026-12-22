@@ -1,17 +1,30 @@
-# behind-you
+<p align="center">
+  <img src="assets/behind-you.ico" alt="behind-you logo" width="128" height="128">
+</p>
 
-Watches your laptop webcam and shows a small popup in the corner of the screen when someone appears behind you.
+<h1 align="center">behind-you</h1>
 
-Status: early development. The main window has a toolbar (camera status, a Statistics button
-that opens a window with rates, inference times, alert count and uptime, and the current camera
-and detection rates) above two panes side by side, resizable with the splitter between them:
-the live webcam preview with detected people boxed, and a log of what happened (alerts, the
-camera and detection starting, stopping or coming back), with Clear and Auto-scroll. When a
-second person stays in view the app shows a notification in the bottom-right corner of the
-primary screen, also while the app is minimized or behind other windows, a red banner over the
-preview and a log row. Notifications stack (at most three), vanish after about five seconds,
-let clicks through and never take the keyboard. A lost or reconnected camera and a detection
-error are reported the same way.
+<p align="center">
+  Get an alert when someone is behind you. Windows app that uses your laptop webcam to detect a person walking up behind you and shows a desktop notification. Runs locally.
+</p>
+
+<p align="center">
+  <a href="https://en.cppreference.com/w/cpp/20"><img src="https://img.shields.io/badge/C%2B%2B-20-00599C?style=flat-square&logo=cplusplus&logoColor=white" alt="C++20"></a>
+  <a href="https://learn.microsoft.com/vcpkg/"><img src="https://img.shields.io/badge/vcpkg-manifest%20mode-B8860B?style=flat-square" alt="vcpkg in manifest mode"></a>
+  <br>
+  <a href="https://opencv.org"><img src="https://img.shields.io/badge/OpenCV-4.14-5C3EE8?style=flat-square&logo=opencv&logoColor=white" alt="OpenCV 4.14"></a>
+  <a href="https://github.com/ultralytics/ultralytics"><img src="https://img.shields.io/badge/YOLOv8n-ONNX-0B23A9?style=flat-square&logo=onnx&logoColor=white" alt="YOLOv8n exported to ONNX"></a>
+  <a href="https://github.com/ocornut/imgui"><img src="https://img.shields.io/badge/Dear%20ImGui-1.93%20docking-4B6EAF?style=flat-square" alt="Dear ImGui 1.93, docking branch"></a>
+  <a href="https://learn.microsoft.com/windows/win32/direct3d11/atoc-dx-graphics-direct3d-11"><img src="https://img.shields.io/badge/Direct3D-11-107C10?style=flat-square" alt="Direct3D 11"></a>
+  <a href="https://github.com/catchorg/Catch2"><img src="https://img.shields.io/badge/Catch2-3.16-8A2BE2?style=flat-square" alt="Catch2 3.16"></a>
+  <br>
+  <img src="https://img.shields.io/badge/platform-Windows%20x64-0078D4?style=flat-square" alt="Platform: Windows x64">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-A42E2B?style=flat-square&logo=gnu&logoColor=white" alt="License: AGPL-3.0"></a>
+</p>
+
+<p align="center">
+  <img src="assets/behind-you%20showcase.png" alt="The behind-you window: two people boxed in the camera preview, a red &quot;Someone is behind you&quot; banner, the event log, and a notification in the bottom-right corner of the screen" width="850">
+</p>
 
 What is done and what comes next: [ROADMAP.md](ROADMAP.md).
 
