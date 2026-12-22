@@ -2,6 +2,8 @@
 
 Windows desktop app: watches the laptop webcam and shows a Steam-style "friend online" popup in a screen corner when someone appears behind the user.
 
+Milestones and open objectives: [ROADMAP.md](ROADMAP.md).
+
 ## Stack (decided, don't change without asking)
 - C++20, MSVC, CMake presets, vcpkg manifest mode (`vcpkg.json`)
 - OpenCV 4.14 (`dnn`, `videoio` via MSMF) for capture and inference

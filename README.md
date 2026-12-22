@@ -13,6 +13,8 @@ preview and a log row. Notifications stack (at most three), vanish after about f
 let clicks through and never take the keyboard. A lost or reconnected camera and a detection
 error are reported the same way.
 
+What is done and what comes next: [ROADMAP.md](ROADMAP.md).
+
 ## Build (Windows)
 
 Requirements: Visual Studio 2026 with the C++ workload (includes vcpkg), CMake ≥ 3.25.
